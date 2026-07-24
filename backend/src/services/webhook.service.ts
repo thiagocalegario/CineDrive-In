@@ -1,0 +1,157 @@
+import { PLANOS, getPlanoPorPreapprovalPlanId } from '../config/planos.js';
+import { logger } from '../config/logger.js';
+import type { WebhookNotificacao } from '../schemas/webhook.schema.js';
+import { buscarPreapproval, buscarAuthorizedPayment, buscarPagamento } from './mercadopago.service.js';
+import * as webhooksRepo from './webhooks.repo.js';
+import * as clientesRepo from './clientes.repo.js';
+import * as assinaturasRepo from './assinaturas.repo.js';
+import type { NovaAssinatura } from './assinaturas.repo.js';
+import * as carteirinhaService from './carteirinha.service.js';
+import * as confirmacaoService from './confirmacao.service.js';
+
+export type ResultadoProcessamento = 'sucesso' | 'ignorado' | 'duplicado';
+
+const TIPO_ASSINATURA = 'subscription_preapproval';
+const TIPO_PAGAMENTO = 'subscription_authorized_payment';
+
+function addMonths(date: Date, months: number): Date {
+  const d = new Date(date);
+  d.setMonth(d.getMonth() + months);
+  return d;
+}
+
+type Finalizador = {
+  ignorar: (erro?: string) => Promise<'ignorado'>;
+  sucesso: () => Promise<'sucesso'>;
+};
+
+// subscription_preapproval autorizado -> cria cliente + assinatura + carteirinha.
+async function processarAssinatura(
+  dataId: string,
+  fim: Finalizador,
+): Promise<ResultadoProcessamento> {
+  const pre = await buscarPreapproval(dataId);
+
+  if (pre.status !== 'authorized') {
+    return fim.ignorar(`status não autorizado: ${pre.status}`);
+  }
+
+  const plano = getPlanoPorPreapprovalPlanId(pre.preapproval_plan_id ?? '');
+  if (!plano) {
+    return fim.ignorar(`plano desconhecido: ${pre.preapproval_plan_id}`);
+  }
+
+  const payerId = pre.payer_id;
+  if (!payerId) {
+    return fim.ignorar('preapproval sem payer_id');
+  }
+
+  const config = PLANOS[plano];
+  const nome = [pre.payer_first_name, pre.payer_last_name].filter(Boolean).join(' ').trim();
+
+  const cliente = await clientesRepo.upsertPorPayerId({
+    mp_payer_id: payerId,
+    nome,
+    ...(pre.payer_email ? { email: pre.payer_email } : {}),
+  });
+
+  const agora = new Date();
+  const proximoMes = addMonths(agora, 1);
+
+  const novaAssinatura: NovaAssinatura = {
+    id: dataId,
+    id_cliente: cliente.id,
+    plano,
+    acessos_disponiveis: config.acessos_mes,
+    acessos_originais: config.acessos_mes,
+    pessoas_por_acesso: config.pessoas_por_acesso,
+    data_inicio: agora,
+    data_vencimento: proximoMes,
+    data_proximo_reset: proximoMes,
+    status: 'ativa',
+    preapproval_id: dataId,
+  };
+
+  const criada = await assinaturasRepo.criarSeNaoExiste(novaAssinatura);
+
+  // Carteirinha só para assinatura nova. Best-effort: falha não bloqueia.
+  if (criada) {
+    try {
+      await carteirinhaService.gerar(novaAssinatura, { id: cliente.id, nome });
+    } catch (err) {
+      logger.error({ err, preapproval: dataId }, 'Falha ao gerar carteirinha (não bloqueia o webhook)');
+    }
+  }
+
+  return fim.sucesso();
+}
+
+// subscription_authorized_payment aprovado -> enriquece o cliente com e-mail/nome
+// (o preapproval não traz esses dados no fluxo por plano).
+async function processarPagamento(
+  dataId: string,
+  fim: Finalizador,
+): Promise<ResultadoProcessamento> {
+  const auth = await buscarAuthorizedPayment(dataId);
+  if (!auth.payment_id) {
+    return fim.ignorar('authorized_payment sem pagamento');
+  }
+
+  const pagamento = await buscarPagamento(auth.payment_id);
+  if (pagamento.status !== 'approved') {
+    return fim.ignorar(`pagamento não aprovado: ${pagamento.status}`);
+  }
+  if (!pagamento.payer_id) {
+    return fim.ignorar('pagamento sem payer_id');
+  }
+
+  await clientesRepo.upsertPorPayerId({
+    mp_payer_id: pagamento.payer_id,
+    ...(pagamento.email ? { email: pagamento.email } : {}),
+    ...(pagamento.nome ? { nome: pagamento.nome } : {}),
+  });
+
+  // E-mail de confirmação (uma única vez por assinatura), best-effort.
+  if (auth.preapproval_id && pagamento.email) {
+    await confirmacaoService.enviarSePrimeira(auth.preapproval_id, pagamento.email, pagamento.nome ?? '');
+  }
+
+  return fim.sucesso();
+}
+
+// Orquestra o processamento de uma notificação do MP (§5.1). Idempotente por
+// webhooks_recebidos; entidades por doc id.
+export async function processarNotificacao(
+  notificacao: WebhookNotificacao,
+): Promise<ResultadoProcessamento> {
+  const tipo = notificacao.type ?? notificacao.topic ?? '';
+  const dataId = notificacao.data?.id != null ? String(notificacao.data.id) : undefined;
+  const eventoId = notificacao.id != null ? String(notificacao.id) : `${tipo}:${dataId}`;
+  const payload = notificacao as Record<string, unknown>;
+
+  if (await webhooksRepo.jaProcessado(eventoId)) {
+    return 'duplicado';
+  }
+
+  const fim: Finalizador = {
+    ignorar: async (erro) => {
+      await webhooksRepo.registrar({ id: eventoId, tipo, payload, resultado: 'ignorado', ...(erro ? { erro } : {}) });
+      return 'ignorado';
+    },
+    sucesso: async () => {
+      await webhooksRepo.registrar({ id: eventoId, tipo, payload, resultado: 'sucesso' });
+      return 'sucesso';
+    },
+  };
+
+  if (!dataId) {
+    return fim.ignorar();
+  }
+  if (tipo === TIPO_ASSINATURA) {
+    return processarAssinatura(dataId, fim);
+  }
+  if (tipo === TIPO_PAGAMENTO) {
+    return processarPagamento(dataId, fim);
+  }
+  return fim.ignorar();
+}

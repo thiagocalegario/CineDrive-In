@@ -1,0 +1,103 @@
+export interface AssinaturaParaDecisao {
+  status: string;
+  data_vencimento: Date;
+  acessos_disponiveis: number;
+  acessos_originais: number;
+  data_proximo_reset: Date;
+  pessoas_por_acesso: number;
+}
+
+export interface EntradaDecisao {
+  carteirinhaAtiva: boolean;
+  assinatura: AssinaturaParaDecisao | null;
+  ultimoAcesso: Date | null;
+  agora: Date;
+}
+
+export interface Decisao {
+  autorizado: boolean;
+  motivo_bloqueio?: string;
+  duplicado_hoje: boolean;
+  pessoas: number;
+  saldoFinal: number;
+  acessos_restantes_apos: number;
+  data_proximo_reset: Date;
+  reset_aplicado: boolean;
+}
+
+const TZ = 'America/Sao_Paulo';
+
+function diaSP(d: Date): string {
+  return d.toLocaleDateString('en-CA', { timeZone: TZ }); // YYYY-MM-DD
+}
+
+function mesmoDia(a: Date, b: Date): boolean {
+  return diaSP(a) === diaSP(b);
+}
+
+// Avança de mês em mês até passar de `agora` (cobre múltiplos meses sem uso).
+function avancarReset(from: Date, agora: Date): Date {
+  const d = new Date(from);
+  while (d.getTime() <= agora.getTime()) {
+    d.setMonth(d.getMonth() + 1);
+  }
+  return d;
+}
+
+// Regra pura da validação de acesso (§5.2) com reset lazy (§5.3), na ordem exata.
+export function decidirAcesso(e: EntradaDecisao): Decisao {
+  const bloqueio = (motivo: string, extra: Partial<Decisao> = {}): Decisao => ({
+    autorizado: false,
+    motivo_bloqueio: motivo,
+    duplicado_hoje: false,
+    pessoas: 0,
+    saldoFinal: 0,
+    acessos_restantes_apos: 0,
+    data_proximo_reset: e.agora,
+    reset_aplicado: false,
+    ...extra,
+  });
+
+  if (!e.carteirinhaAtiva) {
+    return bloqueio('Carteirinha inativa');
+  }
+
+  const a = e.assinatura;
+  if (!a || a.status !== 'ativa') {
+    return bloqueio('Assinatura inativa ou inexistente');
+  }
+  if (a.data_vencimento.getTime() < e.agora.getTime()) {
+    return bloqueio('Assinatura vencida', { data_proximo_reset: a.data_proximo_reset });
+  }
+
+  // Reset lazy: se a data de reset já passou, repõe o saldo original e avança a data.
+  let saldo = a.acessos_disponiveis;
+  let dataReset = a.data_proximo_reset;
+  let resetAplicado = false;
+  if (dataReset.getTime() <= e.agora.getTime()) {
+    saldo = a.acessos_originais;
+    dataReset = avancarReset(dataReset, e.agora);
+    resetAplicado = true;
+  }
+
+  const duplicado = e.ultimoAcesso != null && mesmoDia(e.ultimoAcesso, e.agora);
+
+  if (saldo <= 0) {
+    return bloqueio('Sem acessos disponíveis', {
+      duplicado_hoje: duplicado,
+      data_proximo_reset: dataReset,
+      reset_aplicado: resetAplicado,
+    });
+  }
+
+  const saldoFinal = saldo - 1;
+  return {
+    autorizado: true,
+    duplicado_hoje: duplicado,
+    pessoas: a.pessoas_por_acesso,
+    saldoFinal,
+    acessos_restantes_apos: saldoFinal,
+    data_proximo_reset: dataReset,
+    reset_aplicado: resetAplicado,
+  };
+}

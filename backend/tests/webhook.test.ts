@@ -1,0 +1,193 @@
+import { vi, describe, it, expect, beforeEach } from 'vitest';
+
+// Mocks das dependências externas: assinatura, Mercado Pago e Firestore.
+vi.mock('../src/services/webhook-signature.js', () => ({
+  validarAssinaturaWebhook: vi.fn(() => true),
+}));
+vi.mock('../src/services/mercadopago.service.js', () => ({
+  buscarPreapproval: vi.fn(),
+  buscarAuthorizedPayment: vi.fn(),
+  buscarPagamento: vi.fn(),
+}));
+vi.mock('../src/services/webhooks.repo.js', () => ({
+  jaProcessado: vi.fn(),
+  registrar: vi.fn(),
+}));
+vi.mock('../src/services/clientes.repo.js', () => ({
+  upsertPorPayerId: vi.fn(),
+}));
+vi.mock('../src/services/assinaturas.repo.js', () => ({
+  criarSeNaoExiste: vi.fn(),
+}));
+vi.mock('../src/services/carteirinha.service.js', () => ({
+  gerar: vi.fn(),
+}));
+vi.mock('../src/services/confirmacao.service.js', () => ({
+  enviarSePrimeira: vi.fn(),
+}));
+
+import request from 'supertest';
+import { createApp } from '../src/app.js';
+import { validarAssinaturaWebhook } from '../src/services/webhook-signature.js';
+import {
+  buscarPreapproval,
+  buscarAuthorizedPayment,
+  buscarPagamento,
+} from '../src/services/mercadopago.service.js';
+import * as webhooksRepo from '../src/services/webhooks.repo.js';
+import * as clientesRepo from '../src/services/clientes.repo.js';
+import * as assinaturasRepo from '../src/services/assinaturas.repo.js';
+import * as carteirinhaService from '../src/services/carteirinha.service.js';
+import * as confirmacaoService from '../src/services/confirmacao.service.js';
+
+const app = createApp();
+
+const notif = { id: 'evt-1', type: 'subscription_preapproval', data: { id: 'pa-1' } };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(validarAssinaturaWebhook).mockReturnValue(true);
+  vi.mocked(webhooksRepo.jaProcessado).mockResolvedValue(false);
+  vi.mocked(webhooksRepo.registrar).mockResolvedValue();
+  vi.mocked(buscarPreapproval).mockResolvedValue({
+    id: 'pa-1',
+    status: 'authorized',
+    preapproval_plan_id: 'plan_casal_test',
+    payer_id: 3563024306,
+    payer_first_name: 'Test',
+    payer_last_name: 'User',
+  });
+  vi.mocked(clientesRepo.upsertPorPayerId).mockResolvedValue({ id: 'cliente-123' });
+  vi.mocked(assinaturasRepo.criarSeNaoExiste).mockResolvedValue(true);
+  vi.mocked(carteirinhaService.gerar).mockResolvedValue(null);
+  vi.mocked(confirmacaoService.enviarSePrimeira).mockResolvedValue();
+});
+
+describe('POST /api/webhooks/mercadopago', () => {
+  it('rejeita assinatura inválida com 401 e não busca no MP', async () => {
+    vi.mocked(validarAssinaturaWebhook).mockReturnValue(false);
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+    expect(res.status).toBe(401);
+    expect(buscarPreapproval).not.toHaveBeenCalled();
+  });
+
+  it('é idempotente: evento já processado responde 200 sem recriar', async () => {
+    vi.mocked(webhooksRepo.jaProcessado).mockResolvedValue(true);
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+    expect(res.status).toBe(200);
+    expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
+  });
+
+  it('ignora tipos que não são de assinatura (200)', async () => {
+    const res = await request(app)
+      .post('/api/webhooks/mercadopago')
+      .send({ id: 'evt-2', type: 'payment', data: { id: 'x' } });
+    expect(res.status).toBe(200);
+    expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
+  });
+
+  it('cria cliente e assinatura para preapproval autorizado', async () => {
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+    expect(res.status).toBe(200);
+
+    expect(clientesRepo.upsertPorPayerId).toHaveBeenCalledWith(
+      expect.objectContaining({ mp_payer_id: 3563024306, nome: 'Test User' }),
+    );
+    expect(assinaturasRepo.criarSeNaoExiste).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plano: 'casal',
+        acessos_disponiveis: 2,
+        acessos_originais: 2,
+        pessoas_por_acesso: 1,
+        status: 'ativa',
+        preapproval_id: 'pa-1',
+        id_cliente: 'cliente-123',
+      }),
+    );
+    expect(webhooksRepo.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ resultado: 'sucesso' }),
+    );
+    expect(carteirinhaService.gerar).toHaveBeenCalled();
+  });
+
+  it('não gera carteirinha se a assinatura já existia (200)', async () => {
+    vi.mocked(assinaturasRepo.criarSeNaoExiste).mockResolvedValue(false);
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+    expect(res.status).toBe(200);
+    expect(carteirinhaService.gerar).not.toHaveBeenCalled();
+  });
+
+  it('falha ao gerar carteirinha não bloqueia o webhook (200)', async () => {
+    vi.mocked(carteirinhaService.gerar).mockRejectedValue(new Error('storage down'));
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+    expect(res.status).toBe(200);
+    expect(res.body.resultado).toBe('sucesso');
+  });
+
+  it('ignora preapproval não autorizado (pending)', async () => {
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'pending',
+      preapproval_plan_id: 'plan_casal_test',
+      payer_id: 1,
+    });
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+    expect(res.status).toBe(200);
+    expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
+  });
+
+  it('ignora plano desconhecido', async () => {
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'authorized',
+      preapproval_plan_id: 'plano-que-nao-existe',
+      payer_id: 1,
+    });
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+    expect(res.status).toBe(200);
+    expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
+  });
+
+  const notifPagamento = {
+    id: 'evt-pay',
+    type: 'subscription_authorized_payment',
+    data: { id: 'ap-1' },
+  };
+
+  it('enriquece o cliente (e-mail) e dispara a confirmação no pagamento aprovado (200)', async () => {
+    vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
+      payment_id: 'pay-1',
+      status: 'approved',
+      preapproval_id: 'pa-1',
+    });
+    vi.mocked(buscarPagamento).mockResolvedValue({
+      payer_id: 3564707082,
+      email: 'comprador@testuser.com',
+      status: 'approved',
+    });
+
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+    expect(res.status).toBe(200);
+    expect(clientesRepo.upsertPorPayerId).toHaveBeenCalledWith(
+      expect.objectContaining({ mp_payer_id: 3564707082, email: 'comprador@testuser.com' }),
+    );
+    expect(confirmacaoService.enviarSePrimeira).toHaveBeenCalledWith(
+      'pa-1',
+      'comprador@testuser.com',
+      '',
+    );
+    expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
+    expect(buscarPreapproval).not.toHaveBeenCalled();
+  });
+
+  it('ignora pagamento não aprovado', async () => {
+    vi.mocked(buscarAuthorizedPayment).mockResolvedValue({ payment_id: 'pay-1', status: 'rejected' });
+    vi.mocked(buscarPagamento).mockResolvedValue({ payer_id: 1, status: 'rejected' });
+
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+    expect(res.status).toBe(200);
+    expect(clientesRepo.upsertPorPayerId).not.toHaveBeenCalled();
+  });
+});

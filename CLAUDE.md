@@ -1,0 +1,363 @@
+# Sistema de Assinaturas — Cine Drive-In
+
+Documento de escopo e contexto para o Claude Code. Contém arquitetura, modelo de dados, regras de negócio e padrões do projeto.
+
+**Desenvolvedor:** Thiago Calegario Ferreira Gomes
+**Cliente:** Bruna
+**Projeto Firebase:** `club-cine-drive-in`
+**Status:** setup concluído, início do desenvolvimento
+
+---
+
+## 1. Visão Geral
+
+Sistema de gerenciamento de assinaturas mensais para o Cine Drive-In. Clientes assinam um plano recorrente, recebem uma carteirinha digital em PDF com QR Code, e o cinema valida a entrada por meio de um painel administrativo que debita os acessos e registra a frequência.
+
+---
+
+## 2. Arquitetura
+
+### Camada 1 — Website Institucional (existente)
+- Next.js + Firebase, exportado como site estático e hospedado em cPanel.
+- Recebe uma nova página de planos de assinatura.
+- O botão "Assinar" chama o backend, que cria a assinatura no Mercado Pago e devolve a URL de checkout.
+
+### Camada 2 — Backend de Assinaturas (novo)
+- Node.js + Express + TypeScript, hospedado no Railway.
+- Responsabilidades: criar assinaturas no Mercado Pago, receber e validar webhooks, gerar carteirinhas em PDF com QR Code, enviar e-mails, validar acessos e registrar frequência.
+
+### Camada 3 — Painel Administrativo (novo)
+- SPA estática (HTML/CSS/JS vanilla) servida pelo próprio Express em `/admin`, protegida por autenticação.
+- Consome a API do backend. Não acessa o Firestore diretamente.
+- Servir pelo backend evita configuração de CORS e um segundo deploy.
+
+---
+
+## 3. Planos de Assinatura
+
+Valores ficcionais para a fase de testes; confirmar com a cliente antes da produção.
+
+| Plano | Acessos/mês | Pessoas por acesso | Preço |
+|---|---|---|---|
+| Individual | 1 | 1 | R$ 29,90 |
+| Casal | 2 | 1 | R$ 49,90 |
+| Família | 3 | 1 | R$ 79,90 |
+
+### Regras de negócio
+
+- **1 acesso = 1 pessoa** (regra vigente, definida para a fase de testes).
+- **`pessoas_por_acesso` é configurável por plano** e hoje vale `1` em todos. A Bruna sinalizou que em produção cada plano provavelmente permitirá um número diferente de pessoas por entrada (ex.: Casal = 2 pessoas, Família = 4). O campo já existe no modelo de dados e na configuração dos planos para que essa mudança seja apenas de valor, não de refatoração.
+  - **Implicação para o código:** toda validação de acesso deve ler `pessoas_por_acesso` do plano em vez de assumir `1`. O painel deve exibir quantas pessoas aquele acesso cobre, mesmo que hoje seja sempre uma.
+- **Acessos não acumulam.** O reset mensal substitui o saldo pelo valor original do plano; saldo não utilizado é perdido. Deve estar explícito na carteirinha e nos e-mails.
+- **Cobrança recorrente** via Mercado Pago Preapproval, não pagamento avulso.
+
+---
+
+## 4. Modelo de Dados (Firebase Firestore)
+
+`clientes` é a fonte de verdade para dados pessoais. As demais coleções referenciam por `id_cliente` e não duplicam nome/e-mail.
+
+### `planos` — configuração (pode ser constante em código ou coleção)
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | enum | `individual` \| `casal` \| `familia` |
+| `nome` | string | |
+| `acessos_mes` | number | |
+| `pessoas_por_acesso` | number | hoje `1` em todos; variável em produção |
+| `preco_centavos` | number | evita float |
+| `ativo` | boolean | |
+
+### `clientes`
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID v4 |
+| `email` | string | único, indexado |
+| `nome` | string | |
+| `telefone` | string? | opcional |
+| `assinatura_ativa` | boolean | denormalizado para consulta rápida |
+| `total_acessos_utilizados` | number | acumulado histórico |
+| `data_primeiro_acesso` | timestamp? | |
+| `data_ultimo_acesso` | timestamp? | |
+| `consentimento_email` | boolean | LGPD |
+| `created_at` / `updated_at` | timestamp | |
+
+### `assinaturas`
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID v4 |
+| `id_cliente` | string | referência |
+| `plano` | enum | `individual` \| `casal` \| `familia` |
+| `acessos_disponiveis` | number | saldo atual |
+| `acessos_originais` | number | valor do reset |
+| `pessoas_por_acesso` | number | copiado do plano na contratação, para não alterar assinaturas vigentes quando o plano mudar |
+| `data_inicio` | timestamp | |
+| `data_vencimento` | timestamp | |
+| `data_proximo_reset` | timestamp | usado pelo reset lazy |
+| `status` | enum | `ativa` \| `cancelada` \| `vencida` \| `pendente` |
+| `preapproval_id` | string | ID da assinatura recorrente no Mercado Pago |
+| `created_at` / `updated_at` | timestamp | |
+
+### `carteirinhas`
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID v4 |
+| `id_assinatura` | string | referência |
+| `qr_code` | string | **UUID v4, nunca sequencial** |
+| `codigo_numerico` | string | 8 dígitos, fallback quando o QR falha |
+| `pdf_url` | string | URL assinada do Firebase Storage |
+| `numero_carteirinha` | string | identificador visual, ex. `CDI-2026-0042` |
+| `data_geracao` | timestamp | |
+| `ativa` | boolean | |
+
+### `acessos`
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | UUID v4 |
+| `id_carteirinha` / `id_assinatura` / `id_cliente` | string | referências |
+| `data_hora` | timestamp | indexado |
+| `pessoas` | number | quantas entraram neste acesso; hoje sempre `1` |
+| `acessos_restantes_apos` | number | |
+| `status` | enum | `autorizado` \| `bloqueado` |
+| `motivo_bloqueio` | string? | |
+| `duplicado_hoje` | boolean | alerta, não bloqueio |
+| `operador` | string | e-mail de quem validou, para auditoria |
+| `manual` | boolean | registrado sem leitura de QR |
+| `created_at` | timestamp | |
+
+### `webhooks_recebidos`
+O Mercado Pago **reenvia notificações**. Sem idempotência, um reenvio gera assinatura e carteirinha duplicadas.
+
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | string | ID do evento no Mercado Pago (chave de idempotência) |
+| `tipo` | string | tipo da notificação |
+| `payload` | map | corpo bruto recebido |
+| `processado_em` | timestamp | |
+| `resultado` | enum | `sucesso` \| `erro` \| `ignorado` |
+| `erro` | string? | |
+
+Antes de processar qualquer webhook: verificar se o `id` já existe. Se existir, responder 200 e encerrar.
+
+---
+
+## 5. Fluxos Principais
+
+### 5.1 Assinatura
+1. Cliente escolhe o plano na página do site.
+2. Frontend chama `POST /api/assinaturas/checkout` com plano e e-mail.
+3. Backend cria um **preapproval** no Mercado Pago e devolve a URL de checkout.
+4. Cliente conclui o pagamento (sandbox durante os testes).
+5. Mercado Pago envia webhook para `POST /api/webhooks/mercadopago`.
+6. Backend valida a assinatura do webhook (header `x-signature`) e checa idempotência.
+7. Cria/atualiza `clientes` e `assinaturas`, copiando `pessoas_por_acesso` do plano.
+8. Gera a carteirinha em PDF com QR Code, envia ao Firebase Storage e grava em `carteirinhas`.
+9. Envia e-mail de confirmação com o PDF anexado.
+
+### 5.2 Acesso no cinema
+1. Cliente apresenta a carteirinha (tela ou impressa).
+2. Operador escaneia pela câmera ou digita o código numérico.
+3. Painel chama `POST /api/acessos/validar`.
+4. Backend, **em uma transação do Firestore**, verifica nesta ordem:
+   - carteirinha existe e está ativa;
+   - assinatura com status `ativa` e dentro da validade;
+   - se `data_proximo_reset` já passou → executa o reset antes de validar (ver 5.3);
+   - `acessos_disponiveis > 0`;
+   - se já houve acesso hoje com o mesmo QR → marca `duplicado_hoje = true`.
+5. Duplicação **alerta mas não bloqueia**: o operador confirma na tela.
+6. Se autorizado: debita 1 acesso, grava em `acessos` com `pessoas = pessoas_por_acesso` da assinatura.
+7. Retorna o resultado ao painel, incluindo quantas pessoas o acesso cobre. E-mail de confirmação é enviado de forma assíncrona — falha de e-mail nunca bloqueia a entrada.
+
+> A transação é obrigatória. Sem ela, dois escaneamentos simultâneos debitam apenas um acesso.
+
+### 5.3 Reset mensal — modelo lazy
+**Não usar `node-cron` como mecanismo principal.** O Railway reinicia containers a cada deploy e pode hibernar instâncias, então um cron in-process pode não disparar no dia 1º.
+
+O reset é verificado sob demanda: sempre que uma assinatura é lida (validação de acesso, consulta de saldo, geração de carteirinha), se `data_proximo_reset <= agora`, o saldo é reposto e `data_proximo_reset` avança um mês. Idempotente, dentro da mesma transação.
+
+Complemento opcional, só para disparar os e-mails de reset e vencimento: **Railway Cron Job** (serviço nativo, não cron em processo).
+
+---
+
+## 6. Funcionalidades
+
+### Página de Planos (frontend)
+Três cards lado a lado, badge "Mais Popular" no plano Casal, preço com sufixo "/mês", comparação visual de benefícios, hover states, layout mobile-first e responsivo. Exibir quantas pessoas cada acesso cobre.
+
+### Carteirinha Digital (PDF)
+QR Code de no mínimo 200×200 px com quiet zone; código numérico alternativo; nome do titular; plano; número da carteirinha; acessos disponíveis; pessoas por acesso; data do próximo reset; data de validade; logo do cinema; instruções de uso; aviso destacado quando restar 1 acesso ou menos; nota de que acessos não acumulam.
+
+### Painel Administrativo
+- **Autenticação obrigatória** (Firebase Auth, e-mail/senha, contas criadas manualmente). Todo acesso registra o `operador`.
+- Leitura de QR pela câmera (`html5-qrcode`) e campo de digitação com foco automático como fallback.
+- Resultado em verde (autorizado) ou vermelho (bloqueado) com mensagem descritiva e número de pessoas cobertas.
+- Tabela dos últimos 10 acessos com atualização em tempo real.
+- Busca por nome, e-mail ou número de carteirinha.
+- Registro manual de acesso quando o QR falhar (`manual = true`).
+- Histórico com filtros por data e plano; exportação CSV; gráfico de frequência por plano.
+- Alertas: assinatura vencida, sem acessos, QR já usado hoje, carteirinha inexistente.
+
+### E-mails automáticos
+| E-mail | Gatilho | Conteúdo |
+|---|---|---|
+| Confirmação de assinatura | pagamento aprovado | dados do plano, PDF anexado, instruções, link de saldo |
+| Confirmação de acesso | cada entrada autorizada | data/hora, saldo restante, próximo reset, alerta se acabando |
+| Aviso de vencimento | 7 dias antes | data, link para renovar |
+| Reset mensal | dia 1º | novo saldo, data do próximo reset |
+
+Todos: template HTML responsivo, personalizado, branding do cinema, link de descadastro (LGPD).
+
+---
+
+## 7. Tecnologias
+
+| Componente | Tecnologia | Observação |
+|---|---|---|
+| Backend | Node.js + Express + TypeScript | |
+| Banco | Firebase Firestore | projeto `club-cine-drive-in` |
+| Arquivos | Firebase Storage | bucket `club-cine-drive-in.firebasestorage.app` |
+| Auth do painel | Firebase Authentication | e-mail/senha |
+| PDF | PDFKit | |
+| Geração de QR | `qrcode` | o pacote `qrcode.js` não existe no npm |
+| Leitura de QR | `html5-qrcode` | câmera no painel |
+| Pagamentos | SDK `mercadopago` | traz validação de webhook; não usar Axios cru |
+| E-mails | Brevo | |
+| Validação | Zod | |
+| Logs | Pino | estruturados, requisito de auditoria |
+| Erros | Sentry | opcional em dev |
+| Rate limit | `express-rate-limit` | webhook e validação de acesso |
+| Testes | Vitest + `supertest` | webhook, validação e reset |
+| Agendamento | Railway Cron Jobs | só e-mails; reset é lazy |
+| Ambiente | dotenv | |
+| Túnel local | ngrok | `ngrok http 3000` |
+| Hospedagem | Railway | |
+
+---
+
+## 8. Endpoints da API
+
+| Método | Rota | Descrição | Auth |
+|---|---|---|---|
+| `POST` | `/api/assinaturas/checkout` | cria preapproval, devolve URL | pública, rate-limited |
+| `POST` | `/api/webhooks/mercadopago` | recebe notificações | assinatura MP |
+| `GET` | `/api/assinaturas/:id/saldo` | consulta de saldo pelo cliente | token do link |
+| `POST` | `/api/acessos/validar` | valida e debita acesso | operador |
+| `POST` | `/api/acessos/manual` | registro sem QR | operador |
+| `GET` | `/api/acessos` | histórico com filtros | operador |
+| `GET` | `/api/acessos/export` | CSV | operador |
+| `GET` | `/api/clientes/buscar` | busca por nome/e-mail/carteirinha | operador |
+| `GET` | `/health` | healthcheck do Railway | pública |
+
+---
+
+## 9. Estrutura de Pastas
+
+```
+backend/
+  src/
+    controllers/
+    services/
+    routes/
+    middleware/
+    jobs/
+    schemas/        # Zod
+    types/
+    config/
+  tests/
+  server.ts
+frontend/
+  index.html
+  styles.css
+  script.js
+  assets/
+painel-admin/
+  index.html
+  styles.css
+  script.js
+  qr-scanner.js
+docs/
+  SETUP.md
+  API.md
+  FLUXO.md
+.env.example
+.gitignore
+```
+
+---
+
+## 10. Ambientes
+
+**Fase 1 — Local:** backend em `localhost:3000`, frontend em `localhost:5500`, painel servido pelo backend em `/admin`. Firestore e Storage no projeto real (modo teste), Mercado Pago em sandbox, e-mails para conta própria.
+- Webhooks expostos via `ngrok http 3000`. **A URL muda a cada reinício no plano gratuito** — reconfigurar em `PUBLIC_BASE_URL`, `WEBHOOK_URL` e no painel do Mercado Pago sempre que reiniciar.
+
+**Fase 2 — Railway:** backend em `seu-projeto.railway.app`, frontend ainda local ou estático, Mercado Pago ainda em sandbox.
+
+**Fase 3 — Produção:** Mercado Pago em produção, frontend integrado ao site no cPanel, backend com domínio customizado, **domínio verificado no Brevo (SPF/DKIM)**.
+
+### E-mail em desenvolvimento
+O domínio remetente **não está verificado no Brevo** durante os testes — decisão consciente, a verificação fica para a produção. Consequências esperadas:
+- e-mails podem cair em spam ou ser rejeitados por alguns provedores;
+- usar um remetente já validado no Brevo em `EMAIL_FROM`;
+- enviar apenas para e-mails próprios de teste;
+- falha de envio **nunca** deve bloquear um fluxo crítico (principalmente validação de acesso) — logar e seguir.
+
+---
+
+## 11. Padrões de Código
+
+**Backend:** separar controllers, services e routes; validar toda entrada com Zod; nunca acessar o Firestore direto de um controller; erros via middleware central com classes tipadas; logs estruturados com Pino incluindo `request_id`; rate limit no webhook e na validação; toda operação que altera saldo roda em transação.
+
+**Frontend:** HTML semântico, CSS mobile-first, JavaScript vanilla, validação no cliente, feedback visual por cor e mensagem.
+
+**Banco:** índices para `clientes.email`, `carteirinhas.qr_code`, `acessos.data_hora`; validar antes de gravar; backup automático habilitado.
+
+---
+
+## 12. Segurança e Conformidade
+
+- Validar a assinatura de todo webhook (`x-signature`) antes de processar.
+- **Credenciais apenas em variáveis de ambiente.** O `.env` está no `.gitignore`; o `.env.example` contém somente placeholders, nunca valores reais.
+- Nunca colar chaves privadas em chats, issues ou commits. Se acontecer, revogar imediatamente no console de origem.
+- Rotacionar credenciais ao passar de sandbox para produção.
+- `qr_code` como UUID v4 — nunca sequencial ou previsível.
+- Painel sempre autenticado; nenhum endpoint de débito exposto sem auth.
+- LGPD: consentimento explícito para e-mails, link de descadastro, rotina de exclusão de dados sob solicitação.
+- URLs de PDF no Storage com expiração, não públicas permanentemente.
+- Regras do Firestore e do Storage restritivas: o acesso é sempre pelo Admin SDK no backend, nunca direto do cliente.
+
+---
+
+## 13. Variáveis de Ambiente
+
+Lista completa e comentada em `.env.example`. Resumo:
+
+```
+PORT, NODE_ENV
+FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, FIREBASE_STORAGE_BUCKET
+MERCADO_PAGO_ACCESS_TOKEN, MERCADO_PAGO_PUBLIC_KEY, MERCADO_PAGO_WEBHOOK_SECRET
+BREVO_API_KEY, EMAIL_FROM, EMAIL_FROM_NAME
+PUBLIC_BASE_URL, WEBHOOK_URL
+ADMIN_ALLOWED_EMAILS
+SENTRY_DSN, LOG_LEVEL
+```
+
+---
+
+## 14. Fases de Desenvolvimento
+
+**Fase 1 — Setup** *(concluída)*: Firebase (Firestore, Storage, Auth), Mercado Pago sandbox, Brevo, ngrok, estrutura de pastas, `.env`.
+
+**Fase 2 — Backend:** Express + TypeScript, config e validação de env com Zod, endpoint de checkout, webhook com idempotência e validação de assinatura, integração Firestore, geração de PDF, envio de e-mails.
+
+**Fase 3 — Frontend e Painel:** página de planos, redirecionamento ao checkout, painel com autenticação e leitor de QR, validação de acesso.
+
+**Fase 4 — Testes e Deploy:** fluxo completo, testes automatizados dos caminhos críticos, deploy no Railway, testes em sandbox hospedado.
+
+---
+
+## 15. Decisões Pendentes
+
+1. **Quantas pessoas por acesso em cada plano** — aguardando a Bruna. Estrutura já preparada via `pessoas_por_acesso`; hoje `1` em todos.
+2. **Preapproval habilitado na conta do Mercado Pago** — confirmar antes da Fase 2. Sem isso não há cobrança recorrente e o modelo de assinatura muda.
+3. **Preços finais** — os atuais são placeholders.
+4. **Cancelamento:** o cliente perde o acesso na hora ou ao fim do período pago?
+5. **Carteirinha compartilhável?** Se o QR pode ser repassado, considerar exigir conferência de nome na entrada.

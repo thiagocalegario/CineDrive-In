@@ -1,0 +1,102 @@
+// Tipos do domínio — espelham o Modelo de Dados do §4 do CLAUDE.md.
+// `clientes` é a fonte da verdade; as demais coleções referenciam por id.
+
+export type PlanoId = 'individual' | 'casal' | 'familia';
+export type AssinaturaStatus = 'ativa' | 'cancelada' | 'vencida' | 'pendente';
+export type AcessoStatus = 'autorizado' | 'bloqueado';
+export type WebhookResultado = 'sucesso' | 'erro' | 'ignorado';
+
+// No domínio usamos Date; a conversão de/para Firestore Timestamp acontece
+// na camada de serviços quando o Firestore for integrado.
+export type Timestamp = Date;
+
+export interface Plano {
+  id: PlanoId;
+  nome: string;
+  acessos_mes: number;
+  /** Configurável por plano. Hoje `1` em todos; variável em produção (§3). */
+  pessoas_por_acesso: number;
+  preco_centavos: number;
+  ativo: boolean;
+}
+
+export interface Cliente {
+  id: string;
+  /** ID do usuário no Mercado Pago; identidade do cliente no fluxo por plano. */
+  mp_payer_id?: number;
+  email: string;
+  nome: string;
+  telefone?: string;
+  assinatura_ativa: boolean;
+  total_acessos_utilizados: number;
+  data_primeiro_acesso?: Timestamp;
+  data_ultimo_acesso?: Timestamp;
+  consentimento_email: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface Assinatura {
+  id: string;
+  id_cliente: string;
+  plano: PlanoId;
+  acessos_disponiveis: number;
+  acessos_originais: number;
+  /** Copiado do plano na contratação, para não afetar assinaturas vigentes (§4). */
+  pessoas_por_acesso: number;
+  data_inicio: Timestamp;
+  data_vencimento: Timestamp;
+  /** Usado pelo reset lazy (§5.3). */
+  data_proximo_reset: Timestamp;
+  status: AssinaturaStatus;
+  preapproval_id: string;
+  /** Trava para o e-mail de confirmação ser enviado uma única vez (§6). */
+  email_confirmacao_enviado?: boolean;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface Carteirinha {
+  id: string;
+  id_assinatura: string;
+  /** UUID v4, nunca sequencial (§4/§12). */
+  qr_code: string;
+  /** 8 dígitos, fallback quando o QR falha. */
+  codigo_numerico: string;
+  pdf_url: string;
+  numero_carteirinha: string;
+  data_geracao: Timestamp;
+  ativa: boolean;
+  /** Última entrada com esta carteirinha — usado para alertar acesso duplicado no dia (§5.2). */
+  data_ultimo_acesso?: Timestamp;
+}
+
+export interface Acesso {
+  id: string;
+  id_carteirinha: string;
+  id_assinatura: string;
+  id_cliente: string;
+  data_hora: Timestamp;
+  /** Quantas pessoas entraram; hoje sempre `1`, lido de pessoas_por_acesso (§3). */
+  pessoas: number;
+  acessos_restantes_apos: number;
+  status: AcessoStatus;
+  motivo_bloqueio?: string;
+  /** Alerta, não bloqueio (§5.2). */
+  duplicado_hoje: boolean;
+  /** E-mail de quem validou, para auditoria. */
+  operador: string;
+  /** Registrado sem leitura de QR. */
+  manual: boolean;
+  created_at: Timestamp;
+}
+
+export interface WebhookRecebido {
+  /** ID do evento no Mercado Pago — chave de idempotência (§4). */
+  id: string;
+  tipo: string;
+  payload: Record<string, unknown>;
+  processado_em: Timestamp;
+  resultado: WebhookResultado;
+  erro?: string;
+}

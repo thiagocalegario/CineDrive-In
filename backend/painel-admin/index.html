@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Cine Drive-In — Validação de Acesso</title>
+    <link rel="icon" href="logo.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topo">
+      <img src="logo.png" alt="Cine Drive-In" class="logo" />
+      <span class="topo-titulo">Validação de Acesso</span>
+    </header>
+
+    <!-- Identificação do operador (auditoria) -->
+    <section id="setup" class="cartao setup" hidden>
+      <h1>Quem está validando?</h1>
+      <p class="ajuda">Informe seu e-mail de operador. Ele fica registrado em cada acesso.</p>
+      <form id="setup-form">
+        <input
+          id="setup-email"
+          type="email"
+          inputmode="email"
+          autocomplete="email"
+          placeholder="operador@cinedrivein.com"
+          required
+        />
+        <button type="submit" class="btn btn-primario">Entrar</button>
+      </form>
+    </section>
+
+    <!-- Aplicação -->
+    <main id="app" class="app" hidden>
+      <div class="operador-barra">
+        <span>Operador: <strong id="op-email"></strong></span>
+        <button id="trocar" class="link">trocar</button>
+      </div>
+
+      <section class="cartao">
+        <div id="reader" class="reader"></div>
+        <button id="toggle-cam" class="btn btn-primario btn-cam">Ligar câmera</button>
+
+        <form id="manual-form" class="manual">
+          <label for="codigo">Ou digite o código da carteirinha</label>
+          <div class="manual-linha">
+            <input
+              id="codigo"
+              type="text"
+              inputmode="text"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="Código numérico ou QR"
+            />
+            <button type="submit" class="btn btn-primario">Validar</button>
+          </div>
+        </form>
+      </section>
+
+      <section
+        id="resultado"
+        class="resultado"
+        role="status"
+        aria-live="assertive"
+        hidden
+      ></section>
+    </main>
+
+    <!-- Biblioteca de leitura de QR pela câmera -->
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <script src="script.js"></script>
+    <script src="qr-scanner.js"></script>
+  </body>
+</html>

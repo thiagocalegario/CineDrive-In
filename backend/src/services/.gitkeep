@@ -1,0 +1,2 @@
+# Serviços de domínio (lógica de negócio). Preenchido feature a feature.
+# Nunca acessar o Firestore direto de um controller — sempre por um service (§11).
