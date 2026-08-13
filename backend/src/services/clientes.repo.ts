@@ -39,3 +39,15 @@ export async function upsertPorPayerId(input: UpsertClienteInput): Promise<{ id:
 
   return { id };
 }
+
+export async function buscarPorId(id: string): Promise<{ id: string; nome: string; email: string } | null> {
+  const snap = await getFirestore().collection(COLLECTION).doc(id).get();
+  if (!snap.exists) return null;
+  const d = snap.data() as Record<string, unknown>;
+  return { id, nome: (d['nome'] as string) ?? '', email: (d['email'] as string) ?? '' };
+}
+
+export async function listarTodos(): Promise<Array<{ id: string; nome: string }>> {
+  const snap = await getFirestore().collection(COLLECTION).get();
+  return snap.docs.map((d) => ({ id: d.id, nome: (d.data()['nome'] as string) ?? '' }));
+}

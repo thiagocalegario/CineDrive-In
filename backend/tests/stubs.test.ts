@@ -12,7 +12,6 @@ describe('endpoints ainda não implementados (walking skeleton)', () => {
     ['post', '/api/acessos/manual'],
     ['get', '/api/acessos'],
     ['get', '/api/acessos/export'],
-    ['get', '/api/clientes/buscar'],
   ];
 
   it.each(casos)('%s %s responde 501 not_implemented', async (method, path) => {

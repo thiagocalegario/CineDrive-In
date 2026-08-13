@@ -77,6 +77,10 @@ export interface Acesso {
   id_assinatura: string;
   id_cliente: string;
   data_hora: Timestamp;
+  /** Frequência (denormalizado do data_hora, fuso America/Sao_Paulo) para relatórios. */
+  data?: string; // AAAA-MM-DD
+  dia_semana?: number; // 0=domingo ... 6=sábado
+  hora?: number; // 0-23
   /** Quantas pessoas entraram; hoje sempre `1`, lido de pessoas_por_acesso (§3). */
   pessoas: number;
   acessos_restantes_apos: number;

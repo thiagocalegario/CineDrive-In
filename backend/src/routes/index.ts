@@ -4,6 +4,7 @@ import { assinaturasRoutes } from './assinaturas.routes.js';
 import { webhooksRoutes } from './webhooks.routes.js';
 import { acessosRoutes } from './acessos.routes.js';
 import { clientesRoutes } from './clientes.routes.js';
+import { painelRoutes } from './painel.routes.js';
 
 export const routes = Router();
 
@@ -15,3 +16,4 @@ routes.use('/api', assinaturasRoutes);
 routes.use('/api', webhooksRoutes);
 routes.use('/api', acessosRoutes);
 routes.use('/api', clientesRoutes);
+routes.use('/api', painelRoutes);

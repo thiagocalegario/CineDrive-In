@@ -115,6 +115,9 @@ Valores ficcionais para a fase de testes; confirmar com a cliente antes da produ
 | `id` | string | UUID v4 |
 | `id_carteirinha` / `id_assinatura` / `id_cliente` | string | referências |
 | `data_hora` | timestamp | indexado |
+| `data` | string | `AAAA-MM-DD` (fuso America/Sao_Paulo) — frequência |
+| `dia_semana` | number | `0`=domingo … `6`=sábado — frequência |
+| `hora` | number | `0`–`23` (fuso America/Sao_Paulo) — frequência |
 | `pessoas` | number | quantas entraram neste acesso; hoje sempre `1` |
 | `acessos_restantes_apos` | number | |
 | `status` | enum | `autorizado` \| `bloqueado` |
@@ -123,6 +126,8 @@ Valores ficcionais para a fase de testes; confirmar com a cliente antes da produ
 | `operador` | string | e-mail de quem validou, para auditoria |
 | `manual` | boolean | registrado sem leitura de QR |
 | `created_at` | timestamp | |
+
+> `data`/`dia_semana`/`hora` são derivados de `data_hora` (denormalizados) para análise de **frequência de uso** por dia/hora sem recalcular o timestamp. No `cliente`, `total_acessos_utilizados`, `data_primeiro_acesso` e `data_ultimo_acesso` complementam o resumo de frequência.
 
 ### `webhooks_recebidos`
 O Mercado Pago **reenvia notificações**. Sem idempotência, um reenvio gera assinatura e carteirinha duplicadas.
@@ -191,7 +196,8 @@ QR Code de no mínimo 200×200 px com quiet zone; código numérico alternativo;
 - Leitura de QR pela câmera (`html5-qrcode`) e campo de digitação com foco automático como fallback.
 - Resultado em verde (autorizado) ou vermelho (bloqueado) com mensagem descritiva e número de pessoas cobertas.
 - Tabela dos últimos 10 acessos com atualização em tempo real.
-- Busca por nome, e-mail ou número de carteirinha.
+- **Consulta de carteirinha pelo número** (ex.: `CDI-2026-0042`): mostra info básica (titular, e-mail, plano, status, saldo, validade, próximo reset, carteirinha ativa/inativa) e a **frequência de uso** (total, autorizados, bloqueados, primeiro/último acesso e os últimos acessos). Busca por nome/e-mail (requer índices) fica para depois.
+- **Visão geral (dashboard)**: assinantes ativos (total e por plano), receita mensal estimada, carteirinhas com saldo baixo, entradas hoje/semana/mês, distribuição de entradas por dia da semana, e a **lista de todas as carteirinhas** com filtro rápido. Carregada sob demanda.
 - Registro manual de acesso quando o QR falhar (`manual = true`).
 - Histórico com filtros por data e plano; exportação CSV; gráfico de frequência por plano.
 - Alertas: assinatura vencida, sem acessos, QR já usado hoje, carteirinha inexistente.
@@ -244,7 +250,8 @@ Todos: template HTML responsivo, personalizado, branding do cinema, link de desc
 | `POST` | `/api/acessos/manual` | registro sem QR | operador |
 | `GET` | `/api/acessos` | histórico com filtros | operador |
 | `GET` | `/api/acessos/export` | CSV | operador |
-| `GET` | `/api/clientes/buscar` | busca por nome/e-mail/carteirinha | operador |
+| `GET` | `/api/clientes/buscar` | consulta por número de carteirinha (`?carteirinha=`) → info básica + frequência; nome/e-mail depois | operador |
+| `GET` | `/api/painel/dashboard` | visão geral: resumo (ativos, por plano, receita, entradas, saldo baixo) + lista de carteirinhas | operador |
 | `GET` | `/health` | healthcheck do Railway | pública |
 
 ---
@@ -308,7 +315,7 @@ O domínio remetente **não está verificado no Brevo** durante os testes — de
 
 **Frontend:** HTML semântico, CSS mobile-first, JavaScript vanilla, validação no cliente, feedback visual por cor e mensagem.
 
-**Banco:** índices para `clientes.email`, `carteirinhas.qr_code`, `acessos.data_hora`; validar antes de gravar; backup automático habilitado.
+**Banco:** índices para `clientes.email`, `carteirinhas.qr_code`, `carteirinhas.numero_carteirinha`, `acessos.data_hora`, `acessos.id_carteirinha`; validar antes de gravar; backup automático habilitado. (Consultas single-field são auto-indexadas pelo Firestore.)
 
 ---
 

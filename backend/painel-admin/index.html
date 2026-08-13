@@ -65,6 +65,33 @@
         aria-live="assertive"
         hidden
       ></section>
+
+      <section class="cartao">
+        <h2 class="secao-titulo">Consultar carteirinha</h2>
+        <form id="consulta-form" class="manual">
+          <div class="manual-linha">
+            <input
+              id="num-carteirinha"
+              type="text"
+              inputmode="text"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              placeholder="Número (ex.: CDI-2026-0002)"
+            />
+            <button type="submit" class="btn btn-primario">Consultar</button>
+          </div>
+        </form>
+        <div id="consulta-resultado" class="consulta" hidden></div>
+      </section>
+
+      <section class="cartao">
+        <div class="secao-cabecalho">
+          <h2 class="secao-titulo">Visão geral</h2>
+          <button id="dash-atualizar" class="btn btn-primario btn-pequeno">Atualizar</button>
+        </div>
+        <div id="dash-conteudo" class="dash" hidden></div>
+      </section>
     </main>
 
     <!-- Biblioteca de leitura de QR pela câmera -->

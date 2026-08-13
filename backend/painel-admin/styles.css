@@ -210,3 +210,191 @@ input:focus {
   font-size: 13px;
   margin-top: 12px;
 }
+
+/* Consulta de carteirinha */
+.secao-titulo {
+  font-size: 15px;
+  margin: 0 0 12px;
+  color: var(--texto);
+}
+.consulta {
+  margin-top: 16px;
+  border-left: 4px solid var(--azul);
+  background: #f0f8fc;
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-size: 14px;
+}
+.consulta h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: var(--azul);
+}
+.consulta .linha {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.consulta .linha span:first-child {
+  color: var(--suave);
+}
+.consulta .linha span:last-child {
+  font-weight: 600;
+  text-align: right;
+}
+.consulta .bloco-titulo {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--suave);
+}
+.consulta .acesso-item {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  padding: 5px 0;
+  border-top: 1px solid #dbe9f1;
+}
+.consulta .tag-ok {
+  color: var(--verde);
+  font-weight: 600;
+}
+.consulta .tag-bloq {
+  color: var(--vermelho);
+  font-weight: 600;
+}
+.consulta .vazio {
+  color: var(--suave);
+}
+.freq-cards {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+.freq-card {
+  flex: 1;
+  background: #fff;
+  border: 1px solid #dbe9f1;
+  border-radius: 8px;
+  padding: 8px;
+  text-align: center;
+}
+.freq-card b {
+  display: block;
+  font-size: 18px;
+  color: var(--texto);
+}
+.freq-card small {
+  color: var(--suave);
+  font-size: 11px;
+}
+
+/* Visão geral (dashboard) */
+.secao-cabecalho {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.secao-cabecalho .secao-titulo {
+  margin: 0;
+}
+.btn-pequeno {
+  padding: 8px 14px;
+  font-size: 13px;
+}
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.kpi {
+  background: #f0f8fc;
+  border: 1px solid #dbe9f1;
+  border-radius: 8px;
+  padding: 10px;
+  text-align: center;
+}
+.kpi b {
+  display: block;
+  font-size: 20px;
+  color: var(--azul);
+}
+.kpi b.alerta {
+  color: var(--vermelho);
+}
+.kpi small {
+  color: var(--suave);
+  font-size: 11px;
+}
+.plano-chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chip {
+  background: #fff;
+  border: 1px solid var(--borda);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--suave);
+}
+.chip b {
+  color: var(--texto);
+  margin-left: 4px;
+}
+.semana {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.semana .dia {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.semana .barra {
+  width: 60%;
+  background: var(--azul);
+  border-radius: 3px 3px 0 0;
+  min-height: 2px;
+}
+.semana .dia small {
+  color: var(--suave);
+  font-size: 10px;
+}
+.semana .dia b {
+  font-size: 12px;
+}
+.filtro {
+  margin-bottom: 8px;
+}
+.cart-lista {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+}
+.cart-item {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--borda);
+  font-size: 14px;
+}
+.cart-item:last-child {
+  border-bottom: 0;
+}
+.cart-num {
+  color: var(--suave);
+  font-size: 12px;
+}
+.cart-meta {
+  color: var(--suave);
+  font-size: 12px;
+  margin-top: 2px;
+}

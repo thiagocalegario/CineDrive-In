@@ -85,6 +85,154 @@ async function validarCodigo(codigo) {
 }
 window.validarCodigo = validarCodigo;
 
+// --- Consulta de carteirinha ---
+function fmtData(iso) {
+  return iso ? new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—';
+}
+function fmtDataHora(iso) {
+  return iso
+    ? new Date(iso).toLocaleString('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        dateStyle: 'short',
+        timeStyle: 'short',
+      })
+    : '—';
+}
+
+function renderConsulta(d) {
+  const el = $('consulta-resultado');
+  el.hidden = false;
+
+  if (!d.encontrada) {
+    el.innerHTML = '<p class="vazio">Carteirinha não encontrada.</p>';
+    return;
+  }
+
+  const f = d.frequencia || {};
+  const linha = (rot, val) => `<div class="linha"><span>${rot}</span><span>${val}</span></div>`;
+  const ultimos =
+    (f.ultimos || [])
+      .map(
+        (a) =>
+          `<div class="acesso-item"><span>${fmtDataHora(a.data_hora)}</span><span class="${
+            a.status === 'autorizado' ? 'tag-ok' : 'tag-bloq'
+          }">${a.status}${a.duplicado_hoje ? ' • dup' : ''}</span></div>`,
+      )
+      .join('') || '<div class="vazio">Nenhum acesso ainda.</div>';
+
+  el.innerHTML = `
+    <h3>${escaparHtml(d.titular || '—')} <span style="font-weight:400;font-size:13px;color:var(--suave)">${escaparHtml(d.numero_carteirinha || '')}</span></h3>
+    ${linha('E-mail', escaparHtml(d.email || '—'))}
+    ${linha('Plano', escaparHtml(d.plano || '—') + (d.status_assinatura ? ` (${escaparHtml(d.status_assinatura)})` : ''))}
+    ${linha('Acessos disponíveis', (d.acessos_disponiveis ?? '—') + (d.pessoas_por_acesso ? ` · ${d.pessoas_por_acesso} pessoa(s)/acesso` : ''))}
+    ${linha('Validade', fmtData(d.data_vencimento))}
+    ${linha('Próximo reset', fmtData(d.data_proximo_reset))}
+    ${linha('Carteirinha', d.carteirinha_ativa ? 'ativa' : 'inativa')}
+    <div class="bloco-titulo">Frequência de uso</div>
+    <div class="freq-cards">
+      <div class="freq-card"><b>${f.total ?? 0}</b><small>acessos</small></div>
+      <div class="freq-card"><b>${f.autorizados ?? 0}</b><small>autorizados</small></div>
+      <div class="freq-card"><b>${f.bloqueados ?? 0}</b><small>bloqueados</small></div>
+    </div>
+    ${linha('Primeiro acesso', fmtDataHora(f.primeiro_acesso))}
+    ${linha('Último acesso', fmtDataHora(f.ultimo_acesso))}
+    <div class="bloco-titulo">Últimos acessos</div>
+    ${ultimos}
+  `;
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function consultarCarteirinha(numero) {
+  numero = (numero || '').trim();
+  if (!numero) return;
+  try {
+    const resp = await fetch('/api/clientes/buscar?carteirinha=' + encodeURIComponent(numero), {
+      headers: { 'x-operator-email': getOperador() },
+    });
+    renderConsulta(await resp.json());
+  } catch (err) {
+    renderConsulta({ encontrada: false });
+  }
+}
+
+// --- Visão geral (dashboard) ---
+function fmtMoeda(centavos) {
+  return ((centavos || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function renderDashboard(d) {
+  const el = $('dash-conteudo');
+  el.hidden = false;
+  const r = d.resumo || {};
+  const dias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  const porDia = r.por_dia_semana || [0, 0, 0, 0, 0, 0, 0];
+  const maxDia = Math.max(1, ...porDia);
+  const barras = porDia
+    .map(
+      (n, i) =>
+        `<div class="dia"><div class="barra" style="height:${Math.round((n / maxDia) * 48) + 2}px" title="${n}"></div><small>${dias[i]}</small><b>${n}</b></div>`,
+    )
+    .join('');
+  const kpi = (rot, val, cor = '') => `<div class="kpi"><b class="${cor}">${val}</b><small>${rot}</small></div>`;
+  const carts =
+    (d.carteirinhas || [])
+      .map(
+        (c) =>
+          `<div class="cart-item" data-busca="${((c.numero || '') + ' ' + (c.titular || '')).toLowerCase()}">
+            <div><strong>${escaparHtml(c.titular || '—')}</strong> <span class="cart-num">${escaparHtml(c.numero || '')}</span></div>
+            <div class="cart-meta">${escaparHtml(c.plano || '—')} · ${escaparHtml(c.status_assinatura || '—')} · saldo ${c.acessos_disponiveis ?? '—'}${c.ativa ? '' : ' · inativa'}${c.ultimo_acesso ? ' · últ. ' + fmtDataHora(c.ultimo_acesso) : ''}</div>
+          </div>`,
+      )
+      .join('') || '<div class="vazio" style="padding:12px">Nenhuma carteirinha ainda.</div>';
+
+  el.innerHTML = `
+    <div class="kpis">
+      ${kpi('Assinantes ativos', r.assinantes_ativos ?? 0)}
+      ${kpi('Receita mensal', fmtMoeda(r.receita_mensal_centavos))}
+      ${kpi('Saldo baixo', r.carteirinhas_saldo_baixo ?? 0, (r.carteirinhas_saldo_baixo ?? 0) > 0 ? 'alerta' : '')}
+      ${kpi('Entradas hoje', r.entradas_hoje ?? 0)}
+      ${kpi('Entradas na semana', r.entradas_semana ?? 0)}
+      ${kpi('Entradas no mês', r.entradas_mes ?? 0)}
+    </div>
+    <div class="bloco-titulo">Ativos por plano</div>
+    <div class="plano-chips">
+      <span class="chip">Individual <b>${r.por_plano?.individual ?? 0}</b></span>
+      <span class="chip">Casal <b>${r.por_plano?.casal ?? 0}</b></span>
+      <span class="chip">Família <b>${r.por_plano?.familia ?? 0}</b></span>
+    </div>
+    <div class="bloco-titulo">Entradas por dia da semana</div>
+    <div class="semana">${barras}</div>
+    <div class="bloco-titulo">Carteirinhas (${(d.carteirinhas || []).length})</div>
+    <input id="cart-filtro" class="filtro" placeholder="Filtrar por nome ou número..." />
+    <div class="cart-lista">${carts}</div>
+  `;
+
+  const filtro = $('cart-filtro');
+  filtro.addEventListener('input', () => {
+    const q = filtro.value.toLowerCase().trim();
+    el.querySelectorAll('.cart-item').forEach((item) => {
+      item.style.display = item.dataset.busca.includes(q) ? '' : 'none';
+    });
+  });
+}
+
+async function carregarDashboard() {
+  const btn = $('dash-atualizar');
+  btn.textContent = 'Carregando...';
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/api/painel/dashboard', { headers: { 'x-operator-email': getOperador() } });
+    renderDashboard(await resp.json());
+  } catch (err) {
+    const el = $('dash-conteudo');
+    el.hidden = false;
+    el.innerHTML = '<div class="vazio" style="padding:12px">Falha ao carregar. Tente de novo.</div>';
+  } finally {
+    btn.textContent = 'Atualizar';
+    btn.disabled = false;
+  }
+}
+
 // --- Eventos ---
 document.addEventListener('DOMContentLoaded', () => {
   if (getOperador()) mostrarApp();
@@ -111,4 +259,11 @@ document.addEventListener('DOMContentLoaded', () => {
     input.value = '';
     input.focus();
   });
+
+  $('consulta-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await consultarCarteirinha($('num-carteirinha').value);
+  });
+
+  $('dash-atualizar').addEventListener('click', carregarDashboard);
 });

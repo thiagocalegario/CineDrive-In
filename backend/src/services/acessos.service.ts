@@ -6,6 +6,7 @@ import { logger } from '../config/logger.js';
 import { PLANOS } from '../config/planos.js';
 import type { PlanoId } from '../types/models.js';
 import { decidirAcesso, type AssinaturaParaDecisao } from './decidir-acesso.js';
+import { camposFrequencia } from './frequencia.js';
 import * as emailService from './email.service.js';
 
 interface EmailAcessoCtx {
@@ -115,12 +116,17 @@ export async function validarAcesso(input: ValidarAcessoInput): Promise<Resultad
 
     // --- ESCRITAS ---
     const acessoId = uuidv4();
+    const freq = camposFrequencia(agora);
     const acesso: Record<string, unknown> = {
       id: acessoId,
       id_carteirinha: cart['id'] ?? cartRef.id,
       id_assinatura: idAssinatura,
       id_cliente: idCliente,
       data_hora: agora,
+      // Frequência (§ acessos): facilita relatórios por dia/hora.
+      data: freq.data,
+      dia_semana: freq.dia_semana,
+      hora: freq.hora,
       pessoas: decisao.pessoas,
       acessos_restantes_apos: decisao.acessos_restantes_apos,
       status: decisao.autorizado ? 'autorizado' : 'bloqueado',
