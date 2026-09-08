@@ -12,6 +12,11 @@ export interface EntradaDecisao {
   assinatura: AssinaturaParaDecisao | null;
   ultimoAcesso: Date | null;
   agora: Date;
+  /**
+   * Quantas pessoas entraram, informado pelo operador nos planos por veículo
+   * (DRIVE). Ausente = o acesso cobre o teto do plano.
+   */
+  pessoasInformadas?: number;
 }
 
 export interface Decisao {
@@ -42,6 +47,15 @@ function avancarReset(from: Date, agora: Date): Date {
     d.setMonth(d.getMonth() + 1);
   }
   return d;
+}
+
+// Quantas pessoas gravar no acesso. Sem informação do operador, vale o teto do
+// plano; com informação, ela é limitada a 1..teto (o débito é sempre 1 acesso).
+function pessoasDoAcesso(informadas: number | undefined, teto: number): number {
+  if (informadas == null || !Number.isFinite(informadas)) {
+    return teto;
+  }
+  return Math.min(Math.max(Math.trunc(informadas), 1), teto);
 }
 
 // Regra pura da validação de acesso (§5.2) com reset lazy (§5.3), na ordem exata.
@@ -94,7 +108,7 @@ export function decidirAcesso(e: EntradaDecisao): Decisao {
   return {
     autorizado: true,
     duplicado_hoje: duplicado,
-    pessoas: a.pessoas_por_acesso,
+    pessoas: pessoasDoAcesso(e.pessoasInformadas, a.pessoas_por_acesso),
     saldoFinal,
     acessos_restantes_apos: saldoFinal,
     data_proximo_reset: dataReset,

@@ -159,6 +159,16 @@ input:focus {
 .manual-linha input {
   flex: 1;
 }
+.pessoas-linha {
+  margin-top: 14px;
+}
+.pessoas-linha input {
+  width: 96px;
+}
+.pessoas-linha .opcional {
+  font-weight: 400;
+  color: var(--suave);
+}
 
 /* Resultado */
 .resultado {
@@ -195,6 +205,14 @@ input:focus {
 }
 .resultado.bloqueado .selo {
   color: var(--vermelho);
+}
+.alerta-desconto {
+  margin-top: 14px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 700;
 }
 .alerta-dup {
   margin-top: 14px;

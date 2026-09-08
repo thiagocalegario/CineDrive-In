@@ -11,7 +11,11 @@ export const validarAcesso = asyncHandler(async (req, res) => {
   }
 
   const operador = (res.locals['operador'] as string | undefined) ?? 'desconhecido';
-  const resultado = await acessosService.validarAcesso({ codigo: parsed.data.codigo, operador });
+  const resultado = await acessosService.validarAcesso({
+    codigo: parsed.data.codigo,
+    operador,
+    ...(parsed.data.pessoas != null ? { pessoas: parsed.data.pessoas } : {}),
+  });
 
   // 200 sempre — bloqueado é um resultado de negócio (vermelho no painel), não erro HTTP.
   res.status(200).json(resultado);

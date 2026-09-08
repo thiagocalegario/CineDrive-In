@@ -1,7 +1,7 @@
 // Tipos do domínio — espelham o Modelo de Dados do §4 do CLAUDE.md.
 // `clientes` é a fonte da verdade; as demais coleções referenciam por id.
 
-export type PlanoId = 'individual' | 'casal' | 'familia';
+export type PlanoId = 'member' | 'fan' | 'lover' | 'drive';
 export type AssinaturaStatus = 'ativa' | 'cancelada' | 'vencida' | 'pendente';
 export type AcessoStatus = 'autorizado' | 'bloqueado';
 export type WebhookResultado = 'sucesso' | 'erro' | 'ignorado';
@@ -14,9 +14,13 @@ export interface Plano {
   id: PlanoId;
   nome: string;
   acessos_mes: number;
-  /** Configurável por plano. Hoje `1` em todos; variável em produção (§3). */
+  /** Quantas pessoas um acesso cobre. `1` na maioria; `4` no DRIVE, que é por veículo (§3). */
   pessoas_por_acesso: number;
   preco_centavos: number;
+  /** Desconto na lanchonete, em pontos percentuais. `0` quando o plano não dá desconto. */
+  desconto_lanchonete_pct: number;
+  /** Texto do anúncio, exibido na carteirinha e no e-mail. Não afeta o saldo. */
+  beneficios: string[];
   ativo: boolean;
 }
 

@@ -12,6 +12,9 @@ import {
 export interface DadosCarteirinhaPdf {
   nome: string;
   plano: string;
+  /** Desconto da lanchonete em destaque, ou `null` quando o plano não dá. */
+  desconto_texto: string | null;
+  beneficios: string[];
   numero_carteirinha: string;
   qr_code: string;
   codigo_numerico: string;
@@ -94,6 +97,25 @@ export async function gerarPdfCarteirinha(dados: DadosCarteirinhaPdf): Promise<B
         { width: contentW },
       );
     y += 16;
+
+    // Desconto em destaque: é o que o caixa da lanchonete confere (§6).
+    if (dados.desconto_texto) {
+      doc
+        .fillColor(COR_PRIMARIA)
+        .font('Helvetica-Bold')
+        .fontSize(9)
+        .text(dados.desconto_texto, left, y, { width: contentW });
+      y += 14;
+    }
+
+    if (dados.beneficios.length > 0) {
+      doc
+        .fillColor(COR_SUAVE)
+        .font('Helvetica')
+        .fontSize(6.5)
+        .text(dados.beneficios.map((b) => `• ${b}`).join('   '), left, y, { width: contentW });
+      y += 14;
+    }
 
     if (dados.acessos_disponiveis <= 1) {
       doc

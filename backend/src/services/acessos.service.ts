@@ -3,9 +3,8 @@ import type { Firestore, DocumentReference } from 'firebase-admin/firestore';
 import { getFirestore } from '../config/firebase.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
-import { PLANOS } from '../config/planos.js';
-import type { PlanoId } from '../types/models.js';
 import { decidirAcesso, type AssinaturaParaDecisao } from './decidir-acesso.js';
+import { verPlano } from './plano-view.js';
 import { camposFrequencia } from './frequencia.js';
 import * as emailService from './email.service.js';
 
@@ -24,7 +23,7 @@ async function enviarEmailAcesso(ctx: EmailAcessoCtx): Promise<void> {
   await emailService.enviarConfirmacaoAcesso({
     para: ctx.para,
     nome: ctx.nome,
-    plano: PLANOS[ctx.plano as PlanoId]?.nome ?? ctx.plano,
+    plano: verPlano(ctx.plano).nome,
     dataHora: ctx.dataHora,
     acessosRestantes: ctx.acessosRestantes,
     dataProximoReset: ctx.dataProximoReset,
@@ -36,6 +35,8 @@ export interface ValidarAcessoInput {
   codigo: string;
   operador: string;
   manual?: boolean;
+  /** Quantas pessoas entraram, informado pelo operador nos planos por veículo. */
+  pessoas?: number;
 }
 
 export interface ResultadoAcesso {
@@ -46,6 +47,9 @@ export interface ResultadoAcesso {
   acessos_restantes?: number;
   titular?: string;
   plano?: string;
+  /** Desconto da lanchonete — o operador precisa ver na hora da entrada (§6). */
+  desconto_lanchonete_pct?: number;
+  desconto_texto?: string;
   numero_carteirinha?: string;
 }
 
@@ -112,6 +116,7 @@ export async function validarAcesso(input: ValidarAcessoInput): Promise<Resultad
       assinatura,
       ultimoAcesso: cart['data_ultimo_acesso'] ? toDate(cart['data_ultimo_acesso']) : null,
       agora,
+      ...(input.pessoas != null ? { pessoasInformadas: input.pessoas } : {}),
     });
 
     // --- ESCRITAS ---
@@ -164,6 +169,8 @@ export async function validarAcesso(input: ValidarAcessoInput): Promise<Resultad
       });
     }
 
+    const planoView = assinData ? verPlano(assinData['plano'] as string) : null;
+
     const resultadoTx: ResultadoAcesso = {
       autorizado: decisao.autorizado,
       ...(decisao.motivo_bloqueio ? { motivo_bloqueio: decisao.motivo_bloqueio } : {}),
@@ -171,7 +178,9 @@ export async function validarAcesso(input: ValidarAcessoInput): Promise<Resultad
       pessoas: decisao.pessoas,
       acessos_restantes: decisao.acessos_restantes_apos,
       titular: (cliSnap?.data()?.['nome'] as string) || undefined,
-      plano: assinData ? (assinData['plano'] as string) : undefined,
+      plano: planoView?.nome,
+      ...(planoView ? { desconto_lanchonete_pct: planoView.desconto_lanchonete_pct } : {}),
+      ...(planoView?.desconto_texto ? { desconto_texto: planoView.desconto_texto } : {}),
       numero_carteirinha: (cart['numero_carteirinha'] as string) || undefined,
     };
 

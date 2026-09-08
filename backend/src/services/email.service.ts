@@ -82,6 +82,11 @@ export interface ConfirmacaoAssinaturaParams {
 export function montarHtmlConfirmacao(p: ConfirmacaoAssinaturaParams): string {
   const preco = formatarPreco(p.plano.preco_centavos);
   const saudacao = p.nome ? `Olá ${escapeHtml(p.nome)},` : 'Olá,';
+  const beneficios = p.plano.beneficios.length
+    ? `<ul style="margin:10px 0 0;padding-left:18px;color:#5A6B75;font-size:13px;">${p.plano.beneficios
+        .map((b) => `<li>${escapeHtml(b)}</li>`)
+        .join('')}</ul>`
+    : '';
   const conteudo = `
     <h1 style="font-size:20px;margin:0 0 8px;">Assinatura confirmada!</h1>
     <p style="margin:0 0 16px;color:#5A6B75;font-size:14px;">${saudacao} sua assinatura está ativa. A sua carteirinha digital vai anexada a este e-mail.</p>
@@ -89,6 +94,7 @@ export function montarHtmlConfirmacao(p: ConfirmacaoAssinaturaParams): string {
       <tr><td style="padding:14px 16px;">
         <strong style="color:#0088C2;font-size:15px;">Plano ${escapeHtml(p.plano.nome)}</strong><br>
         <span style="color:#5A6B75;font-size:13px;">${p.plano.acessos_mes} acesso(s)/mês &middot; ${p.plano.pessoas_por_acesso} pessoa(s) por acesso &middot; ${preco}/mês</span>
+        ${beneficios}
       </td></tr>
     </table>
     <p style="margin:16px 0 0;font-size:13px;color:#5A6B75;">Apresente o QR Code da carteirinha (ou o código numérico) na entrada. <strong>Os acessos não acumulam:</strong> o saldo é renovado a cada mês e o que não for usado é perdido.</p>

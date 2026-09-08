@@ -10,20 +10,20 @@ describe('POST /api/assinaturas/checkout', () => {
   it('devolve a URL de checkout do plano correspondente (201)', async () => {
     const res = await request(app)
       .post('/api/assinaturas/checkout')
-      .send({ plano: 'casal', email: 'cliente@teste.com' });
+      .send({ plano: 'fan', email: 'cliente@teste.com' });
 
     expect(res.status).toBe(201);
-    expect(res.body.preapproval_plan_id).toBe('plan_casal_test');
+    expect(res.body.preapproval_plan_id).toBe('plan_fan_test');
     expect(res.body.checkout_url).toBe(
-      'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_plan_id=plan_casal_test',
+      'https://www.mercadopago.com.br/subscriptions/checkout?preapproval_plan_id=plan_fan_test',
     );
   });
 
   it('mapeia cada plano ao seu preapproval_plan_id', async () => {
     const casos: Array<[string, string]> = [
-      ['individual', 'plan_individual_test'],
-      ['casal', 'plan_casal_test'],
-      ['familia', 'plan_familia_test'],
+      ['member', 'plan_member_test'],
+      ['fan', 'plan_fan_test'],
+      ['lover', 'plan_lover_test'],
     ];
     for (const [plano, planId] of casos) {
       const res = await request(app)
@@ -36,9 +36,9 @@ describe('POST /api/assinaturas/checkout', () => {
 
   const invalidos: Array<[string, Record<string, unknown>]> = [
     ['plano inexistente', { plano: 'inexistente', email: 'a@b.com' }],
-    ['e-mail inválido', { plano: 'individual', email: 'nao-eh-email' }],
+    ['e-mail inválido', { plano: 'member', email: 'nao-eh-email' }],
     ['sem plano', { email: 'a@b.com' }],
-    ['sem e-mail', { plano: 'individual' }],
+    ['sem e-mail', { plano: 'member' }],
     ['corpo vazio', {}],
   ];
 

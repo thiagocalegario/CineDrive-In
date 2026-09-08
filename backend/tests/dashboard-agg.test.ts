@@ -7,17 +7,17 @@ import {
 
 describe('resumirAssinaturas', () => {
   const assinaturas = [
-    { plano: 'individual' as const, status: 'ativa', acessos_disponiveis: 1, id_cliente: 'x' },
-    { plano: 'individual' as const, status: 'ativa', acessos_disponiveis: 0, id_cliente: 'x' },
-    { plano: 'casal' as const, status: 'ativa', acessos_disponiveis: 2, id_cliente: 'x' },
-    { plano: 'familia' as const, status: 'cancelada', acessos_disponiveis: 3, id_cliente: 'x' },
+    { plano: 'member' as const, status: 'ativa', acessos_disponiveis: 1, id_cliente: 'x' },
+    { plano: 'member' as const, status: 'ativa', acessos_disponiveis: 0, id_cliente: 'x' },
+    { plano: 'fan' as const, status: 'ativa', acessos_disponiveis: 2, id_cliente: 'x' },
+    { plano: 'lover' as const, status: 'cancelada', acessos_disponiveis: 3, id_cliente: 'x' },
   ];
 
   it('conta ativos, por plano, receita e saldo baixo', () => {
     const r = resumirAssinaturas(assinaturas);
     expect(r.assinantes_ativos).toBe(3);
-    expect(r.por_plano).toEqual({ individual: 2, casal: 1, familia: 0 });
-    expect(r.receita_mensal_centavos).toBe(2 * 2990 + 4990); // 2 individual + 1 casal
+    expect(r.por_plano).toEqual({ member: 2, fan: 1, lover: 0, drive: 0 });
+    expect(r.receita_mensal_centavos).toBe(2 * 1990 + 4490); // 2 member + 1 fan
     expect(r.carteirinhas_saldo_baixo).toBe(2); // duas ativas com <= 1
   });
 });
@@ -50,7 +50,7 @@ describe('montarListaCarteirinhas', () => {
         data_ultimo_acesso: new Date('2026-07-24T19:00:00-03:00'),
       },
     ];
-    const assinaturasById = { a1: { plano: 'casal', status: 'ativa', acessos_disponiveis: 2, id_cliente: 'cli1' } };
+    const assinaturasById = { a1: { plano: 'fan', status: 'ativa', acessos_disponiveis: 2, id_cliente: 'cli1' } };
     const clientesById = { cli1: { nome: 'Fulano' } };
 
     const lista = montarListaCarteirinhas(carteirinhas, assinaturasById, clientesById);
@@ -58,7 +58,7 @@ describe('montarListaCarteirinhas', () => {
     expect(lista[0]).toMatchObject({
       numero: 'CDI-2026-0001',
       titular: 'Fulano',
-      plano: 'Casal',
+      plano: 'Fan',
       status_assinatura: 'ativa',
       acessos_disponiveis: 2,
       ativa: true,

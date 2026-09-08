@@ -35,19 +35,24 @@ Sistema de gerenciamento de assinaturas mensais para o Cine Drive-In. Clientes a
 
 ## 3. Planos de Assinatura
 
-Valores ficcionais para a fase de testes; confirmar com a cliente antes da produção.
+Planos definitivos do **Clube Cine Drive-In**, confirmados pela cliente.
 
-| Plano | Acessos/mês | Pessoas por acesso | Preço |
-|---|---|---|---|
-| Individual | 1 | 1 | R$ 29,90 |
-| Casal | 2 | 1 | R$ 49,90 |
-| Família | 3 | 1 | R$ 79,90 |
+| id | Plano | Acessos/mês | Pessoas por acesso | Preço/mês | Lanchonete | Ingressos/ano |
+|---|---|---|---|---|---|---|
+| `member` | Member | 1 | 1 | R$ 19,90 | — | 12 |
+| `fan` | Fan | 2 | 1 | R$ 44,90 | 5% OFF | 24 |
+| `lover` | Lover | 3 | 1 | R$ 64,90 | 10% OFF | 36 |
+| `drive` | Drive | 2 | 4 | R$ 99,90 | 5% OFF | 24 |
+
+Benefícios não-quantitativos por plano (texto do anúncio, exibido na carteirinha e no e-mail): FAN e LOVER dão benefício no mês do aniversário; LOVER dá brindes exclusivos; todos incluem carteirinha digital.
 
 ### Regras de negócio
 
-- **1 acesso = 1 pessoa** (regra vigente, definida para a fase de testes).
-- **`pessoas_por_acesso` é configurável por plano** e hoje vale `1` em todos. A Bruna sinalizou que em produção cada plano provavelmente permitirá um número diferente de pessoas por entrada (ex.: Casal = 2 pessoas, Família = 4). O campo já existe no modelo de dados e na configuração dos planos para que essa mudança seja apenas de valor, não de refatoração.
-  - **Implicação para o código:** toda validação de acesso deve ler `pessoas_por_acesso` do plano em vez de assumir `1`. O painel deve exibir quantas pessoas aquele acesso cobre, mesmo que hoje seja sempre uma.
+- **1 acesso = 1 pessoa**, exceto no **DRIVE**, vendido por veículo: 1 acesso cobre **até 4 pessoas**.
+- **`pessoas_por_acesso` é configurável por plano** — hoje `1` em member/fan/lover e `4` no drive.
+  - **Implicação para o código:** toda validação de acesso deve ler `pessoas_por_acesso` do plano em vez de assumir `1`. O painel exibe quantas pessoas aquele acesso cobre.
+  - Nos planos por veículo o **operador informa quantas pessoas entraram de fato**; o valor é limitado a `1..pessoas_por_acesso` e, se não for informado, assume o teto. O débito é sempre de **1 acesso**, independente do número de pessoas.
+- **Desconto na lanchonete** é um campo estruturado (`desconto_lanchonete_pct`), não texto: precisa aparecer na carteirinha e na tela de acesso autorizado, senão o caixa não tem como conferir.
 - **Acessos não acumulam.** O reset mensal substitui o saldo pelo valor original do plano; saldo não utilizado é perdido. Deve estar explícito na carteirinha e nos e-mails.
 - **Cobrança recorrente** via Mercado Pago Preapproval, não pagamento avulso.
 
@@ -60,11 +65,13 @@ Valores ficcionais para a fase de testes; confirmar com a cliente antes da produ
 ### `planos` — configuração (pode ser constante em código ou coleção)
 | Campo | Tipo | Observação |
 |---|---|---|
-| `id` | enum | `individual` \| `casal` \| `familia` |
+| `id` | enum | `member` \| `fan` \| `lover` \| `drive` |
 | `nome` | string | |
 | `acessos_mes` | number | |
-| `pessoas_por_acesso` | number | hoje `1` em todos; variável em produção |
-| `preco_centavos` | number | evita float |
+| `pessoas_por_acesso` | number | `1`, exceto `drive` = `4` |
+| `preco_centavos` | number | mensal; evita float |
+| `desconto_lanchonete_pct` | number | `0` quando o plano não dá desconto |
+| `beneficios` | string[] | texto do anúncio, para carteirinha e e-mail |
 | `ativo` | boolean | |
 
 ### `clientes`
@@ -86,7 +93,7 @@ Valores ficcionais para a fase de testes; confirmar com a cliente antes da produ
 |---|---|---|
 | `id` | string | UUID v4 |
 | `id_cliente` | string | referência |
-| `plano` | enum | `individual` \| `casal` \| `familia` |
+| `plano` | enum | `member` \| `fan` \| `lover` \| `drive` |
 | `acessos_disponiveis` | number | saldo atual |
 | `acessos_originais` | number | valor do reset |
 | `pessoas_por_acesso` | number | copiado do plano na contratação, para não alterar assinaturas vigentes quando o plano mudar |
@@ -169,8 +176,8 @@ Antes de processar qualquer webhook: verificar se o `id` já existe. Se existir,
    - `acessos_disponiveis > 0`;
    - se já houve acesso hoje com o mesmo QR → marca `duplicado_hoje = true`.
 5. Duplicação **alerta mas não bloqueia**: o operador confirma na tela.
-6. Se autorizado: debita 1 acesso, grava em `acessos` com `pessoas = pessoas_por_acesso` da assinatura.
-7. Retorna o resultado ao painel, incluindo quantas pessoas o acesso cobre. E-mail de confirmação é enviado de forma assíncrona — falha de e-mail nunca bloqueia a entrada.
+6. Se autorizado: debita **1 acesso** e grava em `acessos` com `pessoas` = o valor informado pelo operador, limitado a `1..pessoas_por_acesso` da assinatura; sem informação, assume o teto.
+7. Retorna o resultado ao painel com quantas pessoas o acesso cobre, o nome do plano e o **desconto da lanchonete**. E-mail de confirmação é enviado de forma assíncrona — falha de e-mail nunca bloqueia a entrada.
 
 > A transação é obrigatória. Sem ela, dois escaneamentos simultâneos debitam apenas um acesso.
 
@@ -186,7 +193,7 @@ Complemento opcional, só para disparar os e-mails de reset e vencimento: **Rail
 ## 6. Funcionalidades
 
 ### Página de Planos (frontend)
-Três cards lado a lado, badge "Mais Popular" no plano Casal, preço com sufixo "/mês", comparação visual de benefícios, hover states, layout mobile-first e responsivo. Exibir quantas pessoas cada acesso cobre.
+Quatro cards, badge "Mais Popular" no plano Lover, preço com sufixo "/mês", comparação visual de benefícios, hover states, layout mobile-first e responsivo. Exibir quantas pessoas cada acesso cobre — o DRIVE é por veículo (até 4 pessoas), não por pessoa.
 
 ### Carteirinha Digital (PDF)
 QR Code de no mínimo 200×200 px com quiet zone; código numérico alternativo; nome do titular; plano; número da carteirinha; acessos disponíveis; pessoas por acesso; data do próximo reset; data de validade; logo do cinema; instruções de uso; aviso destacado quando restar 1 acesso ou menos; nota de que acessos não acumulam.
@@ -363,8 +370,10 @@ SENTRY_DSN, LOG_LEVEL
 
 ## 15. Decisões Pendentes
 
-1. **Quantas pessoas por acesso em cada plano** — aguardando a Bruna. Estrutura já preparada via `pessoas_por_acesso`; hoje `1` em todos.
-2. **Preapproval habilitado na conta do Mercado Pago** — confirmar antes da Fase 2. Sem isso não há cobrança recorrente e o modelo de assinatura muda.
-3. **Preços finais** — os atuais são placeholders.
-4. **Cancelamento:** o cliente perde o acesso na hora ou ao fim do período pago?
+1. ~~Quantas pessoas por acesso em cada plano~~ — **resolvido:** `1` em member/fan/lover, `4` no drive (por veículo).
+2. ~~Preapproval habilitado na conta do Mercado Pago~~ — **resolvido:** checkout funcionando no fluxo por plano.
+3. ~~Preços finais~~ — **resolvido:** R$ 19,90 / 44,90 / 64,90 / 99,90.
+4. **Cancelamento:** o cliente perde o acesso na hora ou ao fim do período pago? O webhook hoje ignora tudo que não é `authorized` — assinatura cancelada e pagamento recusado ainda não desativam a carteirinha.
 5. **Carteirinha compartilhável?** Se o QR pode ser repassado, considerar exigir conferência de nome na entrada.
+6. **Benefício de aniversário (FAN e LOVER):** qual é o benefício, e como capturar a data de nascimento — o Mercado Pago não devolve esse dado e `clientes` ainda não tem o campo. Hoje o benefício só aparece listado na carteirinha e no e-mail, sem automação.
+7. **Criar os quatro planos no painel do Mercado Pago** e preencher `MERCADO_PAGO_PLAN_MEMBER/FAN/LOVER/DRIVE` no `.env`. As assinaturas de teste antigas ficaram com `plano` inválido e devem ser apagadas do Firestore.

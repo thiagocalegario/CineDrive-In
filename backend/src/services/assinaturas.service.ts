@@ -7,9 +7,10 @@ import type { PlanoId } from '../types/models.js';
 const SUBSCRIPTION_CHECKOUT_BASE = 'https://www.mercadopago.com.br/subscriptions/checkout';
 
 const PLAN_ID_POR_PLANO: Record<PlanoId, string> = {
-  individual: env.MERCADO_PAGO_PLAN_INDIVIDUAL,
-  casal: env.MERCADO_PAGO_PLAN_CASAL,
-  familia: env.MERCADO_PAGO_PLAN_FAMILIA,
+  member: env.MERCADO_PAGO_PLAN_MEMBER,
+  fan: env.MERCADO_PAGO_PLAN_FAN,
+  lover: env.MERCADO_PAGO_PLAN_LOVER,
+  drive: env.MERCADO_PAGO_PLAN_DRIVE,
 };
 
 export interface CheckoutInput {

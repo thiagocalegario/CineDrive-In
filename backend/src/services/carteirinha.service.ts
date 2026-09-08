@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { Assinatura, Carteirinha } from '../types/models.js';
-import { PLANOS } from '../config/planos.js';
 import { gerarCodigoNumerico, formatarNumeroCarteirinha } from './carteirinha-codigos.js';
+import { verPlano } from './plano-view.js';
 import { gerarPdfCarteirinha } from './carteirinha-pdf.js';
 import { uploadPdfCarteirinha } from './storage.service.js';
 import * as carteirinhasRepo from './carteirinhas.repo.js';
@@ -28,9 +28,12 @@ export async function gerar(
   const seq = await carteirinhasRepo.proximoNumeroSequencial(ano);
   const numero_carteirinha = formatarNumeroCarteirinha(ano, seq);
 
+  const plano = verPlano(assinatura.plano);
   const pdf = await gerarPdfCarteirinha({
     nome: cliente.nome || 'Assinante',
-    plano: PLANOS[assinatura.plano].nome,
+    plano: plano.nome,
+    desconto_texto: plano.desconto_texto,
+    beneficios: plano.beneficios,
     numero_carteirinha,
     qr_code,
     codigo_numerico,

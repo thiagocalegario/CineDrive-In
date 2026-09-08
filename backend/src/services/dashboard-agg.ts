@@ -1,7 +1,7 @@
 import { PLANOS } from '../config/planos.js';
 import type { PlanoId } from '../types/models.js';
 
-const PLANO_IDS: PlanoId[] = ['individual', 'casal', 'familia'];
+const PLANO_IDS: PlanoId[] = ['member', 'fan', 'lover', 'drive'];
 
 export interface AssinaturaAgg {
   plano: PlanoId;
@@ -17,7 +17,7 @@ export interface ResumoAssinaturas {
 }
 
 export function resumirAssinaturas(assinaturas: AssinaturaAgg[]): ResumoAssinaturas {
-  const por_plano: Record<PlanoId, number> = { individual: 0, casal: 0, familia: 0 };
+  const por_plano: Record<PlanoId, number> = { member: 0, fan: 0, lover: 0, drive: 0 };
   let assinantes_ativos = 0;
   let receita_mensal_centavos = 0;
   let carteirinhas_saldo_baixo = 0;

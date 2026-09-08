@@ -60,6 +60,50 @@ describe('decidirAcesso', () => {
     expect(d.reset_aplicado).toBe(false);
   });
 
+  // DRIVE cobre um veículo de até 4 pessoas; o operador informa quantas
+  // entraram de fato. O débito é sempre de 1 acesso (§3).
+  it('assume o teto do plano quando o operador não informa quantas pessoas', () => {
+    const d = decidirAcesso({ carteirinhaAtiva: true, assinatura: assin({ pessoas_por_acesso: 4 }), ultimoAcesso: null, agora });
+    expect(d.pessoas).toBe(4);
+  });
+
+  it('registra quantas pessoas o operador informou', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ pessoas_por_acesso: 4 }),
+      ultimoAcesso: null,
+      agora,
+      pessoasInformadas: 2,
+    });
+    expect(d.autorizado).toBe(true);
+    expect(d.pessoas).toBe(2);
+    expect(d.saldoFinal).toBe(1); // debita 1 acesso, não 2
+  });
+
+  it('limita ao teto do plano quando informam mais pessoas do que o acesso cobre', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ pessoas_por_acesso: 4 }),
+      ultimoAcesso: null,
+      agora,
+      pessoasInformadas: 7,
+    });
+    expect(d.pessoas).toBe(4);
+  });
+
+  it('registra ao menos uma pessoa quando informam zero ou negativo', () => {
+    for (const informado of [0, -3]) {
+      const d = decidirAcesso({
+        carteirinhaAtiva: true,
+        assinatura: assin({ pessoas_por_acesso: 4 }),
+        ultimoAcesso: null,
+        agora,
+        pessoasInformadas: informado,
+      });
+      expect(d.pessoas).toBe(1);
+    }
+  });
+
   it('aplica reset lazy antes de validar (saldo 0 -> repõe originais)', () => {
     const d = decidirAcesso({
       carteirinhaAtiva: true,

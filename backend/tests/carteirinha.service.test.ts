@@ -15,10 +15,11 @@ vi.mock('../src/services/carteirinhas.repo.js', () => ({
 import { gerar } from '../src/services/carteirinha.service.js';
 import * as repo from '../src/services/carteirinhas.repo.js';
 import { uploadPdfCarteirinha } from '../src/services/storage.service.js';
+import { gerarPdfCarteirinha } from '../src/services/carteirinha-pdf.js';
 
 const assinatura = {
   id: 'pa-1',
-  plano: 'casal' as const,
+  plano: 'fan' as const,
   acessos_disponiveis: 2,
   pessoas_por_acesso: 1,
   data_proximo_reset: new Date('2026-08-23'),
@@ -46,6 +47,24 @@ describe('carteirinha.service.gerar', () => {
     expect(c!.id_assinatura).toBe('pa-1');
     expect(uploadPdfCarteirinha).toHaveBeenCalledOnce();
     expect(repo.criar).toHaveBeenCalledOnce();
+  });
+
+  // O caixa da lanchonete lê o desconto na carteirinha; sem isso o benefício
+  // do FAN/LOVER não existe na operação (§6).
+  it('imprime o nome do plano, o desconto da lanchonete e os benefícios', async () => {
+    await gerar(assinatura, cliente);
+
+    const dados = vi.mocked(gerarPdfCarteirinha).mock.calls[0]![0];
+    expect(dados.plano).toBe('Fan');
+    expect(dados.desconto_texto).toBe('5% OFF na lanchonete');
+    expect(dados.beneficios).toContain('2 ingressos Clube por mês');
+  });
+
+  it('não imprime desconto para plano sem benefício na lanchonete', async () => {
+    await gerar({ ...assinatura, plano: 'member' as const }, cliente);
+
+    const dados = vi.mocked(gerarPdfCarteirinha).mock.calls[0]![0];
+    expect(dados.desconto_texto).toBeNull();
   });
 
   it('é idempotente: não gera se já existir carteirinha para a assinatura', async () => {

@@ -48,6 +48,11 @@ function renderResultado(data) {
     html += `<p class="grande">${escaparHtml(data.motivo_bloqueio || 'Acesso negado')}</p>`;
   }
 
+  // Desconto da lanchonete: o operador precisa ver na hora da entrada.
+  if (data.autorizado && data.desconto_texto) {
+    html += `<div class="alerta-desconto">🍿 ${escaparHtml(data.desconto_texto)}</div>`;
+  }
+
   if (data.duplicado_hoje) {
     html +=
       '<div class="alerta-dup">⚠ Já houve um acesso hoje com esta carteirinha. Confira antes de liberar.</div>';
@@ -68,6 +73,11 @@ async function validarCodigo(codigo) {
   codigo = (codigo || '').trim();
   if (!codigo) return;
 
+  // Contagem informada pelo operador (planos por veículo). Vazio = teto do plano.
+  const campoPessoas = $('pessoas');
+  const bruto = campoPessoas ? parseInt(campoPessoas.value, 10) : NaN;
+  const pessoas = Number.isInteger(bruto) && bruto > 0 ? bruto : null;
+
   try {
     const resp = await fetch('/api/acessos/validar', {
       method: 'POST',
@@ -75,10 +85,12 @@ async function validarCodigo(codigo) {
         'Content-Type': 'application/json',
         'x-operator-email': getOperador(),
       },
-      body: JSON.stringify({ codigo }),
+      body: JSON.stringify({ codigo, ...(pessoas != null ? { pessoas } : {}) }),
     });
     const data = await resp.json();
     renderResultado(data);
+    // Zera para o próximo carro não herdar a contagem deste.
+    if (campoPessoas) campoPessoas.value = '';
   } catch (err) {
     renderResultado({ autorizado: false, motivo_bloqueio: 'Falha de conexão. Tente de novo.', pessoas: 0 });
   }

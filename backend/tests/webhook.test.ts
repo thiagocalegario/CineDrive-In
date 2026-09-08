@@ -52,7 +52,7 @@ beforeEach(() => {
   vi.mocked(buscarPreapproval).mockResolvedValue({
     id: 'pa-1',
     status: 'authorized',
-    preapproval_plan_id: 'plan_casal_test',
+    preapproval_plan_id: 'plan_fan_test',
     payer_id: 3563024306,
     payer_first_name: 'Test',
     payer_last_name: 'User',
@@ -95,7 +95,7 @@ describe('POST /api/webhooks/mercadopago', () => {
     );
     expect(assinaturasRepo.criarSeNaoExiste).toHaveBeenCalledWith(
       expect.objectContaining({
-        plano: 'casal',
+        plano: 'fan',
         acessos_disponiveis: 2,
         acessos_originais: 2,
         pessoas_por_acesso: 1,
@@ -128,7 +128,7 @@ describe('POST /api/webhooks/mercadopago', () => {
     vi.mocked(buscarPreapproval).mockResolvedValue({
       id: 'pa-1',
       status: 'pending',
-      preapproval_plan_id: 'plan_casal_test',
+      preapproval_plan_id: 'plan_fan_test',
       payer_id: 1,
     });
     const res = await request(app).post('/api/webhooks/mercadopago').send(notif);

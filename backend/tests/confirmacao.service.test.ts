@@ -31,7 +31,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(assinaturasRepo.buscar).mockResolvedValue({
     id: 'pa-1',
-    plano: 'casal',
+    plano: 'fan',
     id_cliente: 'mp_1',
     email_confirmacao_enviado: false,
   });
@@ -53,7 +53,7 @@ describe('confirmacao.enviarSePrimeira', () => {
   it('não reenvia se já foi enviado (flag true)', async () => {
     vi.mocked(assinaturasRepo.buscar).mockResolvedValue({
       id: 'pa-1',
-      plano: 'casal',
+      plano: 'fan',
       id_cliente: 'mp_1',
       email_confirmacao_enviado: true,
     });

@@ -1,34 +1,66 @@
 import type { Plano, PlanoId } from '../types/models.js';
 import { env } from './env.js';
 
-// Configuração dos planos (§3). Mantida como constante em código por ora
-// (o §4 permite constante OU coleção). Preços são placeholders da fase de testes.
+// Planos do Clube Cine Drive-In (§3). Mantidos como constante em código
+// (o §4 permite constante OU coleção).
 //
-// IMPORTANTE (§3): `pessoas_por_acesso` é hoje `1` em todos, mas é configurável.
-// Toda validação de acesso deve LER este campo — nunca assumir `1`.
+// IMPORTANTE (§3): `pessoas_por_acesso` varia por plano — o DRIVE é vendido por
+// veículo e cobre até 4 pessoas. Toda validação de acesso deve LER este campo,
+// nunca assumir `1`. O total anual anunciado é `acessos_mes × 12`.
 export const PLANOS: Record<PlanoId, Plano> = {
-  individual: {
-    id: 'individual',
-    nome: 'Individual',
+  member: {
+    id: 'member',
+    nome: 'Member',
     acessos_mes: 1,
     pessoas_por_acesso: 1,
-    preco_centavos: 2990,
+    preco_centavos: 1990,
+    desconto_lanchonete_pct: 0,
+    beneficios: ['1 ingresso Clube por mês', 'Carteirinha digital'],
     ativo: true,
   },
-  casal: {
-    id: 'casal',
-    nome: 'Casal',
+  fan: {
+    id: 'fan',
+    nome: 'Fan',
     acessos_mes: 2,
     pessoas_por_acesso: 1,
-    preco_centavos: 4990,
+    preco_centavos: 4490,
+    desconto_lanchonete_pct: 5,
+    beneficios: [
+      '2 ingressos Clube por mês',
+      '5% de desconto na lanchonete',
+      'Benefício especial no mês do aniversário',
+      'Carteirinha digital',
+    ],
     ativo: true,
   },
-  familia: {
-    id: 'familia',
-    nome: 'Família',
+  lover: {
+    id: 'lover',
+    nome: 'Lover',
     acessos_mes: 3,
     pessoas_por_acesso: 1,
-    preco_centavos: 7990,
+    preco_centavos: 6490,
+    desconto_lanchonete_pct: 10,
+    beneficios: [
+      '3 ingressos Clube por mês',
+      '10% de desconto na lanchonete',
+      'Brindes exclusivos',
+      'Benefício especial no mês do aniversário',
+      'Carteirinha digital',
+    ],
+    ativo: true,
+  },
+  drive: {
+    id: 'drive',
+    nome: 'Drive',
+    acessos_mes: 2,
+    pessoas_por_acesso: 4,
+    preco_centavos: 9990,
+    desconto_lanchonete_pct: 5,
+    beneficios: [
+      '2 entradas por mês para um veículo com até 4 pessoas',
+      '5% de desconto na lanchonete',
+      'Carteirinha digital',
+    ],
     ativo: true,
   },
 };
@@ -49,9 +81,10 @@ export function listPlanosAtivos(): Plano[] {
 // descobrir qual plano foi contratado a partir da assinatura recebida.
 export function getPlanoPorPreapprovalPlanId(planId: string): PlanoId | undefined {
   const map: Record<string, PlanoId> = {
-    [env.MERCADO_PAGO_PLAN_INDIVIDUAL]: 'individual',
-    [env.MERCADO_PAGO_PLAN_CASAL]: 'casal',
-    [env.MERCADO_PAGO_PLAN_FAMILIA]: 'familia',
+    [env.MERCADO_PAGO_PLAN_MEMBER]: 'member',
+    [env.MERCADO_PAGO_PLAN_FAN]: 'fan',
+    [env.MERCADO_PAGO_PLAN_LOVER]: 'lover',
+    [env.MERCADO_PAGO_PLAN_DRIVE]: 'drive',
   };
   return map[planId];
 }

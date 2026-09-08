@@ -26,9 +26,10 @@ const envSchema = z.object({
   MERCADO_PAGO_PUBLIC_KEY: z.string().min(1),
   MERCADO_PAGO_WEBHOOK_SECRET: z.string().min(1),
   // IDs dos preapproval_plan (assinatura por plano). Gerados uma vez por ambiente.
-  MERCADO_PAGO_PLAN_INDIVIDUAL: z.string().min(1),
-  MERCADO_PAGO_PLAN_CASAL: z.string().min(1),
-  MERCADO_PAGO_PLAN_FAMILIA: z.string().min(1),
+  MERCADO_PAGO_PLAN_MEMBER: z.string().min(1),
+  MERCADO_PAGO_PLAN_FAN: z.string().min(1),
+  MERCADO_PAGO_PLAN_LOVER: z.string().min(1),
+  MERCADO_PAGO_PLAN_DRIVE: z.string().min(1),
 
   // --- Brevo / e-mail ---
   BREVO_API_KEY: z.string().min(1),

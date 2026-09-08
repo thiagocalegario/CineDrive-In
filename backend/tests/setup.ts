@@ -13,9 +13,10 @@ process.env.FIREBASE_STORAGE_BUCKET = 'test-project.firebasestorage.app';
 process.env.MERCADO_PAGO_ACCESS_TOKEN = 'TEST-access-token';
 process.env.MERCADO_PAGO_PUBLIC_KEY = 'TEST-public-key';
 process.env.MERCADO_PAGO_WEBHOOK_SECRET = 'test-webhook-secret';
-process.env.MERCADO_PAGO_PLAN_INDIVIDUAL = 'plan_individual_test';
-process.env.MERCADO_PAGO_PLAN_CASAL = 'plan_casal_test';
-process.env.MERCADO_PAGO_PLAN_FAMILIA = 'plan_familia_test';
+process.env.MERCADO_PAGO_PLAN_MEMBER = 'plan_member_test';
+process.env.MERCADO_PAGO_PLAN_FAN = 'plan_fan_test';
+process.env.MERCADO_PAGO_PLAN_LOVER = 'plan_lover_test';
+process.env.MERCADO_PAGO_PLAN_DRIVE = 'plan_drive_test';
 
 process.env.BREVO_API_KEY = 'test-brevo-key';
 process.env.EMAIL_FROM = 'no-reply@test-project.com';

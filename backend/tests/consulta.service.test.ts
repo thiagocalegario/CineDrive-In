@@ -36,7 +36,7 @@ describe('consultarCarteirinha', () => {
     });
     vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
       id: 'pa-1',
-      plano: 'familia',
+      plano: 'lover',
       id_cliente: 'mp_1',
       status: 'ativa',
       acessos_disponiveis: 2,
@@ -59,7 +59,7 @@ describe('consultarCarteirinha', () => {
     expect(r.encontrada).toBe(true);
     expect(r.titular).toBe('Bruna');
     expect(r.email).toBe('bruna@exemplo.com');
-    expect(r.plano).toBe('Família');
+    expect(r.plano).toBe('Lover');
     expect(r.status_assinatura).toBe('ativa');
     expect(r.acessos_disponiveis).toBe(2);
     expect(r.carteirinha_ativa).toBe(true);

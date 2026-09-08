@@ -56,6 +56,13 @@
             <button type="submit" class="btn btn-primario">Validar</button>
           </div>
         </form>
+
+        <!-- Planos por veículo (DRIVE): conte as pessoas no carro ANTES de
+             escanear. Em branco, o acesso cobre o teto do plano. -->
+        <div class="pessoas-linha">
+          <label for="pessoas">Pessoas no veículo <span class="opcional">(opcional — só para o plano Drive)</span></label>
+          <input id="pessoas" type="number" min="1" max="4" step="1" inputmode="numeric" placeholder="—" />
+        </div>
       </section>
 
       <section

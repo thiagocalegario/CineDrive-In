@@ -3,7 +3,9 @@ import { gerarPdfCarteirinha } from '../src/services/carteirinha-pdf.js';
 
 const base = {
   nome: 'Fulano de Teste',
-  plano: 'Casal',
+  plano: 'Fan',
+  desconto_texto: '5% OFF na lanchonete',
+  beneficios: ['2 ingressos Clube por mês', '5% de desconto na lanchonete'],
   numero_carteirinha: 'CDI-2026-0042',
   qr_code: '11111111-2222-4333-8444-555555555555',
   codigo_numerico: '12345678',
