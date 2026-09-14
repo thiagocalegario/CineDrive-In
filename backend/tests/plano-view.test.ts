@@ -28,4 +28,25 @@ describe('verPlano', () => {
     expect(v.desconto_texto).toBeNull();
     expect(v.beneficios).toEqual([]);
   });
+
+  // A carteirinha é conferida de relance na portaria: cor e selo identificam
+  // o plano antes de qualquer leitura (§6).
+  it('dá uma cor própria a cada plano', () => {
+    const cores = ['member', 'fan', 'lover', 'drive'].map((id) => verPlano(id).cor);
+    expect(new Set(cores).size).toBe(4);
+    for (const cor of cores) expect(cor).toMatch(/^#[0-9A-F]{6}$/i);
+  });
+
+  it('mantém o azul da marca no plano de entrada', () => {
+    expect(verPlano('member').cor).toBe('#0088C2');
+  });
+
+  it('usa o nome do plano em caixa alta como selo', () => {
+    expect(verPlano('drive').selo).toBe('DRIVE');
+    expect(verPlano('lover').selo).toBe('LOVER');
+  });
+
+  it('cai no azul da marca quando o plano é desconhecido', () => {
+    expect(verPlano('xpto').cor).toBe('#0088C2');
+  });
 });

@@ -4,6 +4,8 @@ import { gerarPdfCarteirinha } from '../src/services/carteirinha-pdf.js';
 const base = {
   nome: 'Fulano de Teste',
   plano: 'Fan',
+  selo: 'FAN',
+  cor: '#7B4FB5',
   desconto_texto: '5% OFF na lanchonete',
   beneficios: ['2 ingressos Clube por mês', '5% de desconto na lanchonete'],
   numero_carteirinha: 'CDI-2026-0042',

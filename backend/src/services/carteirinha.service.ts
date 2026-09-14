@@ -32,6 +32,8 @@ export async function gerar(
   const pdf = await gerarPdfCarteirinha({
     nome: cliente.nome || 'Assinante',
     plano: plano.nome,
+    selo: plano.selo,
+    cor: plano.cor,
     desconto_texto: plano.desconto_texto,
     beneficios: plano.beneficios,
     numero_carteirinha,
