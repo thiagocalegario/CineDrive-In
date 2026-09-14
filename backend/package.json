@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
+    "criar-planos": "tsx scripts/criar-planos-mp.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },

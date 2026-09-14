@@ -15,6 +15,7 @@ vi.mock('../src/services/webhooks.repo.js', () => ({
 }));
 vi.mock('../src/services/clientes.repo.js', () => ({
   upsertPorPayerId: vi.fn(),
+  buscarPorId: vi.fn(),
 }));
 vi.mock('../src/services/assinaturas.repo.js', () => ({
   criarSeNaoExiste: vi.fn(),
@@ -108,6 +109,37 @@ describe('POST /api/webhooks/mercadopago', () => {
       expect.objectContaining({ resultado: 'sucesso' }),
     );
     expect(carteirinhaService.gerar).toHaveBeenCalled();
+  });
+
+  // O MP não garante ordem: o evento de pagamento pode chegar ANTES do de
+  // assinatura. Nesse caso o cliente já tem e-mail gravado e a confirmação
+  // precisa sair aqui — senão o e-mail da contratação nunca é enviado.
+  it('envia a confirmação quando o pagamento chegou antes da assinatura', async () => {
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cliente-123',
+      nome: 'Test User',
+      email: 'comprador@teste.com',
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(confirmacaoService.enviarSePrimeira).toHaveBeenCalledWith(
+      'pa-1',
+      'comprador@teste.com',
+      'Test User',
+    );
+  });
+
+  it('não tenta enviar confirmação enquanto o cliente não tem e-mail', async () => {
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cliente-123',
+      nome: '',
+      email: '',
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(confirmacaoService.enviarSePrimeira).not.toHaveBeenCalled();
   });
 
   it('não gera carteirinha se a assinatura já existia (200)', async () => {

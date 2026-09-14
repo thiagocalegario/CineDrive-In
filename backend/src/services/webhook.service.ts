@@ -83,6 +83,15 @@ async function processarAssinatura(
     }
   }
 
+  // O MP não garante a ordem dos eventos: se o pagamento chegou primeiro, o
+  // cliente já tem e-mail e a confirmação precisa sair daqui — caso contrário
+  // o e-mail da contratação nunca seria enviado. enviarSePrimeira é idempotente,
+  // então chamar dos dois caminhos é seguro.
+  const clienteSalvo = await clientesRepo.buscarPorId(cliente.id);
+  if (clienteSalvo?.email) {
+    await confirmacaoService.enviarSePrimeira(dataId, clienteSalvo.email, clienteSalvo.nome);
+  }
+
   return fim.sucesso();
 }
 
