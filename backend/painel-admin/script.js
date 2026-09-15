@@ -136,6 +136,7 @@ function renderConsulta(d) {
     <h3>${escaparHtml(d.titular || '—')} <span style="font-weight:400;font-size:13px;color:var(--suave)">${escaparHtml(d.numero_carteirinha || '')}</span></h3>
     ${linha('E-mail', escaparHtml(d.email || '—'))}
     ${linha('Plano', escaparHtml(d.plano || '—') + (d.status_assinatura ? ` (${escaparHtml(d.status_assinatura)})` : ''))}
+    ${d.motivo_cancelamento ? linha('Motivo do cancelamento', escaparHtml(d.motivo_cancelamento)) : ''}
     ${linha('Acessos disponíveis', (d.acessos_disponiveis ?? '—') + (d.pessoas_por_acesso ? ` · ${d.pessoas_por_acesso} pessoa(s)/acesso` : ''))}
     ${linha('Validade', fmtData(d.data_vencimento))}
     ${linha('Próximo reset', fmtData(d.data_proximo_reset))}

@@ -100,7 +100,8 @@ Benefícios não-quantitativos por plano (texto do anúncio, exibido na carteiri
 | `data_inicio` | timestamp | |
 | `data_vencimento` | timestamp | |
 | `data_proximo_reset` | timestamp | usado pelo reset lazy |
-| `status` | enum | `ativa` \| `cancelada` \| `vencida` \| `pendente` |
+| `status` | enum | `ativa` \| `cancelada` \| `pausada` \| `vencida` \| `pendente` |
+| `motivo_cancelamento` | string? | `estorno` \| `chargeback` \| `cliente` |
 | `preapproval_id` | string | ID da assinatura recorrente no Mercado Pago |
 | `created_at` / `updated_at` | timestamp | |
 
@@ -171,7 +172,7 @@ Antes de processar qualquer webhook: verificar se o `id` já existe. Se existir,
 3. Painel chama `POST /api/acessos/validar`.
 4. Backend, **em uma transação do Firestore**, verifica nesta ordem:
    - carteirinha existe e está ativa;
-   - assinatura com status `ativa` e dentro da validade;
+   - assinatura com status `ativa` ou `cancelada` (cancelar interrompe a renovação, não o mês pago), sem estorno, e dentro da validade;
    - se `data_proximo_reset` já passou → executa o reset antes de validar (ver 5.3);
    - `acessos_disponiveis > 0`;
    - se já houve acesso hoje com o mesmo QR → marca `duplicado_hoje = true`.
@@ -187,6 +188,11 @@ Antes de processar qualquer webhook: verificar se o `id` já existe. Se existir,
 O reset é verificado sob demanda: sempre que uma assinatura é lida (validação de acesso, consulta de saldo, geração de carteirinha), se `data_proximo_reset <= agora`, o saldo é reposto e `data_proximo_reset` avança um mês. Idempotente, dentro da mesma transação.
 
 Complemento opcional, só para disparar os e-mails de reset e vencimento: **Railway Cron Job** (serviço nativo, não cron em processo).
+
+### 5.4 Ciclo de vida da assinatura
+O Mercado Pago é a fonte da verdade sobre até quando o cliente está pago. A cada evento o backend busca o preapproval e grava `status` e `data_vencimento` (vinda do `next_payment_date`). Estados: `authorized`→`ativa`, `cancelled`→`cancelada`, `paused`→`pausada`, `pending`→`pendente`; desconhecido vira `pendente`, que bloqueia.
+
+Cancelamento mantém o acesso até o fim do período pago. Inadimplência bloqueia quando o MP pausa a assinatura. Estorno e chargeback encerram o acesso na hora, com o motivo gravado. Detalhes em `docs/superpowers/specs/2026-09-15-ciclo-de-vida-assinatura-design.md`.
 
 ---
 
@@ -373,7 +379,7 @@ SENTRY_DSN, LOG_LEVEL
 1. ~~Quantas pessoas por acesso em cada plano~~ — **resolvido:** `1` em member/fan/lover, `4` no drive (por veículo).
 2. ~~Preapproval habilitado na conta do Mercado Pago~~ — **resolvido:** checkout funcionando no fluxo por plano.
 3. ~~Preços finais~~ — **resolvido:** R$ 19,90 / 44,90 / 64,90 / 99,90.
-4. **Cancelamento:** o cliente perde o acesso na hora ou ao fim do período pago? O webhook hoje ignora tudo que não é `authorized` — assinatura cancelada e pagamento recusado ainda não desativam a carteirinha.
+4. ~~Cancelamento: o cliente perde o acesso na hora ou ao fim do período pago?~~ — **resolvido:** mantém o acesso até o fim do período pago; estorno e chargeback encerram na hora.
 5. **Carteirinha compartilhável?** Se o QR pode ser repassado, considerar exigir conferência de nome na entrada.
 6. **Benefício de aniversário (FAN e LOVER):** qual é o benefício, e como capturar a data de nascimento — o Mercado Pago não devolve esse dado e `clientes` ainda não tem o campo. Hoje o benefício só aparece listado na carteirinha e no e-mail, sem automação.
 7. **Criar os quatro planos no painel do Mercado Pago** e preencher `MERCADO_PAGO_PLAN_MEMBER/FAN/LOVER/DRIVE` no `.env`. As assinaturas de teste antigas ficaram com `plano` inválido e devem ser apagadas do Firestore.
