@@ -1,13 +1,20 @@
 import { PLANOS, getPlanoPorPreapprovalPlanId } from '../config/planos.js';
 import { logger } from '../config/logger.js';
 import type { WebhookNotificacao } from '../schemas/webhook.schema.js';
-import { buscarPreapproval, buscarAuthorizedPayment, buscarPagamento } from './mercadopago.service.js';
+import {
+  buscarPreapproval,
+  buscarAuthorizedPayment,
+  buscarPagamento,
+  type PreapprovalMP,
+} from './mercadopago.service.js';
 import * as webhooksRepo from './webhooks.repo.js';
 import * as clientesRepo from './clientes.repo.js';
 import * as assinaturasRepo from './assinaturas.repo.js';
 import type { NovaAssinatura } from './assinaturas.repo.js';
 import * as carteirinhaService from './carteirinha.service.js';
 import * as confirmacaoService from './confirmacao.service.js';
+import { mapearStatusMP, STATUS_MP_CONHECIDOS } from './assinatura-status.js';
+import type { MotivoCancelamento } from '../types/models.js';
 
 export type ResultadoProcessamento = 'sucesso' | 'ignorado' | 'duplicado';
 
@@ -25,17 +32,12 @@ type Finalizador = {
   sucesso: () => Promise<'sucesso'>;
 };
 
-// subscription_preapproval autorizado -> cria cliente + assinatura + carteirinha.
-async function processarAssinatura(
+// Cria cliente, assinatura e carteirinha a partir de um preapproval autorizado.
+async function criarAssinatura(
+  pre: PreapprovalMP,
   dataId: string,
   fim: Finalizador,
 ): Promise<ResultadoProcessamento> {
-  const pre = await buscarPreapproval(dataId);
-
-  if (pre.status !== 'authorized') {
-    return fim.ignorar(`status não autorizado: ${pre.status}`);
-  }
-
   const plano = getPlanoPorPreapprovalPlanId(pre.preapproval_plan_id ?? '');
   if (!plano) {
     return fim.ignorar(`plano desconhecido: ${pre.preapproval_plan_id}`);
@@ -91,6 +93,47 @@ async function processarAssinatura(
   if (clienteSalvo?.email) {
     await confirmacaoService.enviarSePrimeira(dataId, clienteSalvo.email, clienteSalvo.nome);
   }
+
+  return fim.sucesso();
+}
+
+// Ponto único de sincronização (spec: ciclo de vida). Busca o estado atual no
+// Mercado Pago em vez de confiar no corpo da notificação — assim um evento
+// atrasado nunca regride o estado gravado.
+async function sincronizarAssinatura(
+  dataId: string,
+  fim: Finalizador,
+): Promise<ResultadoProcessamento> {
+  const pre = await buscarPreapproval(dataId);
+
+  if (!STATUS_MP_CONHECIDOS.has(pre.status)) {
+    logger.warn(
+      { preapproval: dataId, status_mp: pre.status },
+      'Status de preapproval desconhecido — tratado como pendente',
+    );
+  }
+  const status = mapearStatusMP(pre.status);
+
+  const existente = await assinaturasRepo.buscarPorId(dataId);
+  if (!existente) {
+    if (status !== 'ativa') {
+      return fim.ignorar(`assinatura inexistente e status ${pre.status}`);
+    }
+    return criarAssinatura(pre, dataId, fim);
+  }
+
+  // Estorno e chargeback já foram registrados pelo evento de pagamento; não
+  // deixar o cancelamento subsequente sobrescrever o motivo real.
+  const motivo: MotivoCancelamento | undefined =
+    status === 'cancelada' && !existente.motivo_cancelamento ? 'cliente' : undefined;
+
+  await assinaturasRepo.atualizarCicloDeVida(dataId, {
+    status,
+    // Sem next_payment_date (acontece no cancelamento), preserva o vencimento
+    // gravado — é o período que o cliente pagou e tem direito de usar.
+    ...(pre.next_payment_date ? { data_vencimento: new Date(pre.next_payment_date) } : {}),
+    ...(motivo ? { motivo_cancelamento: motivo } : {}),
+  });
 
   return fim.sucesso();
 }
@@ -157,7 +200,7 @@ export async function processarNotificacao(
     return fim.ignorar();
   }
   if (tipo === TIPO_ASSINATURA) {
-    return processarAssinatura(dataId, fim);
+    return sincronizarAssinatura(dataId, fim);
   }
   if (tipo === TIPO_PAGAMENTO) {
     return processarPagamento(dataId, fim);

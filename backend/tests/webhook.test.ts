@@ -19,6 +19,8 @@ vi.mock('../src/services/clientes.repo.js', () => ({
 }));
 vi.mock('../src/services/assinaturas.repo.js', () => ({
   criarSeNaoExiste: vi.fn(),
+  buscarPorId: vi.fn(),
+  atualizarCicloDeVida: vi.fn(),
 }));
 vi.mock('../src/services/carteirinha.service.js', () => ({
   gerar: vi.fn(),
@@ -60,6 +62,8 @@ beforeEach(() => {
   });
   vi.mocked(clientesRepo.upsertPorPayerId).mockResolvedValue({ id: 'cliente-123' });
   vi.mocked(assinaturasRepo.criarSeNaoExiste).mockResolvedValue(true);
+  vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(null);
+  vi.mocked(assinaturasRepo.atualizarCicloDeVida).mockResolvedValue();
   vi.mocked(carteirinhaService.gerar).mockResolvedValue(null);
   vi.mocked(confirmacaoService.enviarSePrimeira).mockResolvedValue();
 });
@@ -178,6 +182,104 @@ describe('POST /api/webhooks/mercadopago', () => {
     const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
     expect(res.status).toBe(200);
     expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
+  });
+
+  // Renovação: o MP estende a assinatura e nós copiamos a data dele.
+  it('atualiza vencimento e status de assinatura já existente', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+      id: 'pa-1',
+      plano: 'fan',
+      id_cliente: 'cliente-123',
+      status: 'ativa',
+      acessos_disponiveis: 2,
+      pessoas_por_acesso: 1,
+      data_vencimento: new Date('2026-09-14T00:00:00Z'),
+      data_proximo_reset: new Date('2026-09-14T00:00:00Z'),
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'authorized',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+      next_payment_date: '2026-10-14T11:09:13.000-04:00',
+    });
+
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(res.status).toBe(200);
+    expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
+    expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalledWith('pa-1', {
+      status: 'ativa',
+      data_vencimento: new Date('2026-10-14T11:09:13.000-04:00'),
+    });
+  });
+
+  it('marca como cancelada quando o MP cancela', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+      id: 'pa-1',
+      plano: 'fan',
+      id_cliente: 'cliente-123',
+      status: 'ativa',
+      acessos_disponiveis: 2,
+      pessoas_por_acesso: 1,
+      data_vencimento: new Date('2026-10-14T00:00:00Z'),
+      data_proximo_reset: new Date('2026-10-14T00:00:00Z'),
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'cancelled',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    // Sem next_payment_date, a data_vencimento gravada é preservada — é
+    // exatamente o período que o cliente pagou e tem direito de usar.
+    expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalledWith('pa-1', {
+      status: 'cancelada',
+      motivo_cancelamento: 'cliente',
+    });
+  });
+
+  it('marca como pausada quando o MP pausa por falta de pagamento', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+      id: 'pa-1',
+      plano: 'fan',
+      id_cliente: 'cliente-123',
+      status: 'ativa',
+      acessos_disponiveis: 2,
+      pessoas_por_acesso: 1,
+      data_vencimento: new Date('2026-10-14T00:00:00Z'),
+      data_proximo_reset: new Date('2026-10-14T00:00:00Z'),
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'paused',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalledWith('pa-1', {
+      status: 'pausada',
+    });
+  });
+
+  it('não cria assinatura quando ela não existe e o status não é autorizado', async () => {
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'cancelled',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+    });
+
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(res.body.resultado).toBe('ignorado');
+    expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
+    expect(assinaturasRepo.atualizarCicloDeVida).not.toHaveBeenCalled();
   });
 
   const notifPagamento = {

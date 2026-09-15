@@ -12,6 +12,8 @@ export interface PreapprovalMP {
   payer_first_name?: string;
   payer_last_name?: string;
   payer_email?: string;
+  /** Data da próxima cobrança — fonte da verdade do vencimento (ISO 8601). */
+  next_payment_date?: string;
 }
 
 export async function buscarPreapproval(id: string): Promise<PreapprovalMP> {

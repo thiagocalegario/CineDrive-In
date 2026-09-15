@@ -1,5 +1,5 @@
 import { getFirestore } from '../config/firebase.js';
-import type { Assinatura, PlanoId } from '../types/models.js';
+import type { Assinatura, AssinaturaStatus, MotivoCancelamento, PlanoId } from '../types/models.js';
 import { tsParaDate } from './firestore-utils.js';
 
 const COLLECTION = 'assinaturas';
@@ -34,6 +34,7 @@ export interface AssinaturaDetalhe {
   pessoas_por_acesso: number;
   data_vencimento: Date;
   data_proximo_reset: Date;
+  motivo_cancelamento?: MotivoCancelamento;
 }
 
 export interface AssinaturaLista {
@@ -71,6 +72,9 @@ export async function buscarPorId(id: string): Promise<AssinaturaDetalhe | null>
     pessoas_por_acesso: (d['pessoas_por_acesso'] as number) ?? 1,
     data_vencimento: tsParaDate(d['data_vencimento']),
     data_proximo_reset: tsParaDate(d['data_proximo_reset']),
+    ...(d['motivo_cancelamento']
+      ? { motivo_cancelamento: d['motivo_cancelamento'] as MotivoCancelamento }
+      : {}),
   };
 }
 
@@ -79,6 +83,22 @@ export async function marcarConfirmacaoEnviada(id: string): Promise<void> {
     .collection(COLLECTION)
     .doc(id)
     .set({ email_confirmacao_enviado: true, updated_at: new Date() }, { merge: true });
+}
+
+export interface CicloDeVidaPatch {
+  status: AssinaturaStatus;
+  /** Ausente preserva o vencimento gravado — o período que o cliente já pagou. */
+  data_vencimento?: Date;
+  motivo_cancelamento?: MotivoCancelamento;
+}
+
+// Atualiza o ciclo de vida sem tocar em saldo nem em datas de reset: quem
+// manda nisso é o reset lazy (§5.3).
+export async function atualizarCicloDeVida(id: string, patch: CicloDeVidaPatch): Promise<void> {
+  const dados: Record<string, unknown> = { status: patch.status, updated_at: new Date() };
+  if (patch.data_vencimento) dados['data_vencimento'] = patch.data_vencimento;
+  if (patch.motivo_cancelamento) dados['motivo_cancelamento'] = patch.motivo_cancelamento;
+  await getFirestore().collection(COLLECTION).doc(id).set(dados, { merge: true });
 }
 
 // Idempotente por preapproval_id (id do documento). Não sobrescreve uma
