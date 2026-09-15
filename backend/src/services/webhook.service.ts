@@ -138,6 +138,24 @@ async function sincronizarAssinatura(
   return fim.sucesso();
 }
 
+// Estorno e chargeback devolvem o dinheiro do período: o acesso acaba na hora.
+// A data_vencimento não é alterada — o bloqueio vem do motivo, o que preserva
+// o registro do período contratado para auditoria.
+const STATUS_DE_DEVOLUCAO: Record<string, MotivoCancelamento> = {
+  refunded: 'estorno',
+  charged_back: 'chargeback',
+};
+
+// A sincronização disparada de dentro do evento de pagamento não registra nada
+// em webhooks_recebidos: quem registra é o `fim` do próprio evento. Gravar duas
+// vezes o mesmo id quebraria a idempotência.
+// A anotação de tipo é necessária: sem ela o TypeScript infere Promise<string>
+// em vez dos literais que Finalizador exige.
+const FINALIZADOR_NEUTRO: Finalizador = {
+  ignorar: async () => 'ignorado',
+  sucesso: async () => 'sucesso',
+};
+
 // subscription_authorized_payment aprovado -> enriquece o cliente com e-mail/nome
 // (o preapproval não traz esses dados no fluxo por plano).
 async function processarPagamento(
@@ -150,6 +168,20 @@ async function processarPagamento(
   }
 
   const pagamento = await buscarPagamento(auth.payment_id);
+
+  const devolucao = STATUS_DE_DEVOLUCAO[pagamento.status];
+  if (devolucao && auth.preapproval_id) {
+    await assinaturasRepo.atualizarCicloDeVida(auth.preapproval_id, {
+      status: 'cancelada',
+      motivo_cancelamento: devolucao,
+    });
+    logger.warn(
+      { preapproval: auth.preapproval_id, motivo: devolucao },
+      'Assinatura encerrada por devolução de pagamento',
+    );
+    return fim.sucesso();
+  }
+
   if (pagamento.status !== 'approved') {
     return fim.ignorar(`pagamento não aprovado: ${pagamento.status}`);
   }
@@ -166,6 +198,12 @@ async function processarPagamento(
   // E-mail de confirmação (uma única vez por assinatura), best-effort.
   if (auth.preapproval_id && pagamento.email) {
     await confirmacaoService.enviarSePrimeira(auth.preapproval_id, pagamento.email, pagamento.nome ?? '');
+  }
+
+  // Renovação: o MP pode não emitir o evento de preapproval a cada cobrança,
+  // então o pagamento aprovado também estende o vencimento.
+  if (auth.preapproval_id) {
+    await sincronizarAssinatura(auth.preapproval_id, FINALIZADOR_NEUTRO);
   }
 
   return fim.sucesso();

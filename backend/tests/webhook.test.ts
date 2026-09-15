@@ -289,6 +289,18 @@ describe('POST /api/webhooks/mercadopago', () => {
   };
 
   it('enriquece o cliente (e-mail) e dispara a confirmação no pagamento aprovado (200)', async () => {
+    // Assinatura já existente: o pagamento aprovado também sincroniza (renovação),
+    // mas não deve recriar a assinatura nem duplicar o registro.
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+      id: 'pa-1',
+      plano: 'fan',
+      id_cliente: 'cliente-123',
+      status: 'ativa',
+      acessos_disponiveis: 2,
+      pessoas_por_acesso: 1,
+      data_vencimento: new Date('2026-10-14T00:00:00Z'),
+      data_proximo_reset: new Date('2026-10-14T00:00:00Z'),
+    });
     vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
       payment_id: 'pay-1',
       status: 'approved',
@@ -312,7 +324,6 @@ describe('POST /api/webhooks/mercadopago', () => {
       '',
     );
     expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
-    expect(buscarPreapproval).not.toHaveBeenCalled();
   });
 
   it('ignora pagamento não aprovado', async () => {
@@ -323,5 +334,89 @@ describe('POST /api/webhooks/mercadopago', () => {
 
     expect(res.status).toBe(200);
     expect(clientesRepo.upsertPorPayerId).not.toHaveBeenCalled();
+  });
+
+  // Não há garantia de que o MP emita o evento de preapproval a cada
+  // renovação — o de pagamento também sincroniza, e quem chegar depois
+  // reescreve o mesmo estado.
+  it('sincroniza a assinatura no pagamento aprovado', async () => {
+    vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
+      payment_id: '999',
+      status: 'approved',
+      preapproval_id: 'pa-1',
+    });
+    vi.mocked(buscarPagamento).mockResolvedValue({
+      payer_id: 3563024306,
+      email: 'comprador@teste.com',
+      nome: 'Test User',
+      status: 'approved',
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'authorized',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+      next_payment_date: '2026-11-14T11:09:13.000-04:00',
+    });
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+      id: 'pa-1',
+      plano: 'fan',
+      id_cliente: 'cliente-123',
+      status: 'ativa',
+      acessos_disponiveis: 2,
+      pessoas_por_acesso: 1,
+      data_vencimento: new Date('2026-10-14T00:00:00Z'),
+      data_proximo_reset: new Date('2026-10-14T00:00:00Z'),
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+    expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalledWith('pa-1', {
+      status: 'ativa',
+      data_vencimento: new Date('2026-11-14T11:09:13.000-04:00'),
+    });
+  });
+
+  it.each([['refunded', 'estorno'], ['charged_back', 'chargeback']])(
+    'encerra o período pago quando o pagamento é %s',
+    async (statusPagamento, motivoEsperado) => {
+      vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
+        payment_id: '999',
+        status: statusPagamento,
+        preapproval_id: 'pa-1',
+      });
+      vi.mocked(buscarPagamento).mockResolvedValue({
+        payer_id: 3563024306,
+        email: 'comprador@teste.com',
+        nome: 'Test User',
+        status: statusPagamento,
+      });
+
+      const res = await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+      expect(res.status).toBe(200);
+      expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalledWith('pa-1', {
+        status: 'cancelada',
+        motivo_cancelamento: motivoEsperado,
+      });
+    },
+  );
+
+  it('não envia e-mail de confirmação em pagamento estornado', async () => {
+    vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
+      payment_id: '999',
+      status: 'refunded',
+      preapproval_id: 'pa-1',
+    });
+    vi.mocked(buscarPagamento).mockResolvedValue({
+      payer_id: 3563024306,
+      email: 'comprador@teste.com',
+      nome: 'Test User',
+      status: 'refunded',
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+    expect(confirmacaoService.enviarSePrimeira).not.toHaveBeenCalled();
   });
 });
