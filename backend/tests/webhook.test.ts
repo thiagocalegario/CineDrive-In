@@ -380,6 +380,16 @@ describe('POST /api/webhooks/mercadopago', () => {
   it.each([['refunded', 'estorno'], ['charged_back', 'chargeback']])(
     'encerra o período pago quando o pagamento é %s',
     async (statusPagamento, motivoEsperado) => {
+      vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+        id: 'pa-1',
+        plano: 'fan',
+        id_cliente: 'cliente-123',
+        status: 'ativa',
+        acessos_disponiveis: 2,
+        pessoas_por_acesso: 1,
+        data_vencimento: new Date('2026-10-14T00:00:00Z'),
+        data_proximo_reset: new Date('2026-10-14T00:00:00Z'),
+      });
       vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
         payment_id: '999',
         status: statusPagamento,
@@ -402,6 +412,30 @@ describe('POST /api/webhooks/mercadopago', () => {
     },
   );
 
+  // Webhook perdido: o preapproval nunca foi gravado. atualizarCicloDeVida
+  // (set com merge) criaria um documento incompleto — sem plano, id_cliente
+  // ou saldo — que entraria no dashboard corrompido. Deve ignorar, não gravar.
+  it('ignora devolução (estorno/chargeback) quando a assinatura não existe', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(null);
+    vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
+      payment_id: '999',
+      status: 'refunded',
+      preapproval_id: 'pa-inexistente',
+    });
+    vi.mocked(buscarPagamento).mockResolvedValue({
+      payer_id: 3563024306,
+      email: 'comprador@teste.com',
+      nome: 'Test User',
+      status: 'refunded',
+    });
+
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+    expect(res.status).toBe(200);
+    expect(res.body.resultado).toBe('ignorado');
+    expect(assinaturasRepo.atualizarCicloDeVida).not.toHaveBeenCalled();
+  });
+
   it('não envia e-mail de confirmação em pagamento estornado', async () => {
     vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
       payment_id: '999',
@@ -418,5 +452,44 @@ describe('POST /api/webhooks/mercadopago', () => {
     await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
 
     expect(confirmacaoService.enviarSePrimeira).not.toHaveBeenCalled();
+  });
+
+  // Efeito colateral desejável: se o pagamento chegar antes do evento de
+  // assinatura, sincronizarAssinatura não encontra a assinatura e a cria a
+  // partir daqui. O evento de assinatura que chegar depois não duplica nada,
+  // pois criarSeNaoExiste é idempotente pelo id do documento.
+  it('cria a assinatura a partir do pagamento quando o evento de assinatura ainda não chegou', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(null);
+    vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
+      payment_id: '999',
+      status: 'approved',
+      preapproval_id: 'pa-1',
+    });
+    vi.mocked(buscarPagamento).mockResolvedValue({
+      payer_id: 3563024306,
+      email: 'comprador@teste.com',
+      nome: 'Test User',
+      status: 'approved',
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'authorized',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+      payer_first_name: 'Test',
+      payer_last_name: 'User',
+    });
+
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+    expect(res.status).toBe(200);
+    expect(assinaturasRepo.criarSeNaoExiste).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'pa-1',
+        preapproval_id: 'pa-1',
+        plano: 'fan',
+        status: 'ativa',
+      }),
+    );
   });
 });

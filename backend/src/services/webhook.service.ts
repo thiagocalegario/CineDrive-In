@@ -171,6 +171,18 @@ async function processarPagamento(
 
   const devolucao = STATUS_DE_DEVOLUCAO[pagamento.status];
   if (devolucao && auth.preapproval_id) {
+    // Webhook perdido: o preapproval nunca foi gravado. Sem essa checagem,
+    // atualizarCicloDeVida (set com merge) criaria um documento incompleto —
+    // sem plano, id_cliente ou saldo — que entraria no dashboard corrompido.
+    const existente = await assinaturasRepo.buscarPorId(auth.preapproval_id);
+    if (!existente) {
+      logger.warn(
+        { preapproval: auth.preapproval_id, motivo: devolucao },
+        'Devolução de pagamento para assinatura inexistente',
+      );
+      return fim.ignorar(`devolução para assinatura inexistente: ${auth.preapproval_id}`);
+    }
+
     await assinaturasRepo.atualizarCicloDeVida(auth.preapproval_id, {
       status: 'cancelada',
       motivo_cancelamento: devolucao,
@@ -202,6 +214,11 @@ async function processarPagamento(
 
   // Renovação: o MP pode não emitir o evento de preapproval a cada cobrança,
   // então o pagamento aprovado também estende o vencimento.
+  // Sem try/catch aqui de propósito — diferente da carteirinha (best-effort,
+  // pois falhar deixa uma assinatura válida), falhar em estender o vencimento
+  // deixa o cliente bloqueado na portaria. Melhor falhar alto e deixar o MP
+  // reenviar o webhook: upsert de cliente e e-mail, feitos acima, já são
+  // idempotentes, então reprocessar é seguro.
   if (auth.preapproval_id) {
     await sincronizarAssinatura(auth.preapproval_id, FINALIZADOR_NEUTRO);
   }
