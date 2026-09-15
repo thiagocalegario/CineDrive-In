@@ -61,8 +61,13 @@ function pessoasDoAcesso(informadas: number | undefined, teto: number): number {
 }
 
 // Estorno e chargeback devolvem o dinheiro do período: não há período pago a
-// honrar, mesmo com data_vencimento no futuro.
-const MOTIVOS_QUE_BLOQUEIAM = new Set(['estorno', 'chargeback']);
+// honrar, mesmo com data_vencimento no futuro. Mensagem específica por motivo
+// porque o operador lê isso com o cliente à frente — dizer "estorno" quando
+// foi chargeback é factualmente errado.
+const MENSAGEM_POR_MOTIVO_CANCELAMENTO: Record<string, string> = {
+  estorno: 'Assinatura cancelada por estorno',
+  chargeback: 'Assinatura cancelada por chargeback',
+};
 
 // Status que permitem entrada: `cancelada` continua valendo até o vencimento,
 // porque cancelar interrompe a renovação, não o mês já pago.
@@ -73,8 +78,8 @@ function motivoBloqueioDaAssinatura(a: AssinaturaParaDecisao): string | null {
   if (a.status === 'pausada') return 'Pagamento pendente — peça para atualizar o cartão';
   if (a.status === 'pendente') return 'Assinatura não confirmada';
   if (!STATUS_COM_ACESSO.has(a.status)) return 'Assinatura inativa ou inexistente';
-  if (a.motivo_cancelamento && MOTIVOS_QUE_BLOQUEIAM.has(a.motivo_cancelamento)) {
-    return 'Assinatura cancelada por estorno';
+  if (a.motivo_cancelamento && a.motivo_cancelamento in MENSAGEM_POR_MOTIVO_CANCELAMENTO) {
+    return MENSAGEM_POR_MOTIVO_CANCELAMENTO[a.motivo_cancelamento];
   }
   return null;
 }

@@ -223,6 +223,7 @@ describe('decidirAcesso', () => {
       agora,
     });
     expect(d.autorizado).toBe(false);
+    expect(d.motivo_bloqueio).toMatch(/chargeback/i);
   });
 
   it('não repõe saldo de assinatura bloqueada', () => {
