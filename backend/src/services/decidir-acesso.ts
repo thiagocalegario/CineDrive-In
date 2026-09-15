@@ -5,6 +5,8 @@ export interface AssinaturaParaDecisao {
   acessos_originais: number;
   data_proximo_reset: Date;
   pessoas_por_acesso: number;
+  /** Estorno e chargeback bloqueiam mesmo dentro do período pago. */
+  motivo_cancelamento?: string;
 }
 
 export interface EntradaDecisao {
@@ -58,6 +60,25 @@ function pessoasDoAcesso(informadas: number | undefined, teto: number): number {
   return Math.min(Math.max(Math.trunc(informadas), 1), teto);
 }
 
+// Estorno e chargeback devolvem o dinheiro do período: não há período pago a
+// honrar, mesmo com data_vencimento no futuro.
+const MOTIVOS_QUE_BLOQUEIAM = new Set(['estorno', 'chargeback']);
+
+// Status que permitem entrada: `cancelada` continua valendo até o vencimento,
+// porque cancelar interrompe a renovação, não o mês já pago.
+const STATUS_COM_ACESSO = new Set(['ativa', 'cancelada']);
+
+// Mensagem para o operador, que lê isso com o cliente à frente.
+function motivoBloqueioDaAssinatura(a: AssinaturaParaDecisao): string | null {
+  if (a.status === 'pausada') return 'Pagamento pendente — peça para atualizar o cartão';
+  if (a.status === 'pendente') return 'Assinatura não confirmada';
+  if (!STATUS_COM_ACESSO.has(a.status)) return 'Assinatura inativa ou inexistente';
+  if (a.motivo_cancelamento && MOTIVOS_QUE_BLOQUEIAM.has(a.motivo_cancelamento)) {
+    return 'Assinatura cancelada por estorno';
+  }
+  return null;
+}
+
 // Regra pura da validação de acesso (§5.2) com reset lazy (§5.3), na ordem exata.
 export function decidirAcesso(e: EntradaDecisao): Decisao {
   const bloqueio = (motivo: string, extra: Partial<Decisao> = {}): Decisao => ({
@@ -77,11 +98,15 @@ export function decidirAcesso(e: EntradaDecisao): Decisao {
   }
 
   const a = e.assinatura;
-  if (!a || a.status !== 'ativa') {
+  if (!a) {
     return bloqueio('Assinatura inativa ou inexistente');
   }
+  const motivoStatus = motivoBloqueioDaAssinatura(a);
+  if (motivoStatus) {
+    return bloqueio(motivoStatus, { data_proximo_reset: a.data_proximo_reset });
+  }
   if (a.data_vencimento.getTime() < e.agora.getTime()) {
-    return bloqueio('Assinatura vencida', { data_proximo_reset: a.data_proximo_reset });
+    return bloqueio('Assinatura encerrada', { data_proximo_reset: a.data_proximo_reset });
   }
 
   // Reset lazy: se a data de reset já passou, repõe o saldo original e avança a data.

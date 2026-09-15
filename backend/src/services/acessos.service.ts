@@ -108,6 +108,9 @@ export async function validarAcesso(input: ValidarAcessoInput): Promise<Resultad
           acessos_originais: (assinData['acessos_originais'] as number) ?? 0,
           data_proximo_reset: toDate(assinData['data_proximo_reset']),
           pessoas_por_acesso: (assinData['pessoas_por_acesso'] as number) ?? 1,
+          ...(assinData['motivo_cancelamento']
+            ? { motivo_cancelamento: assinData['motivo_cancelamento'] as string }
+            : {}),
         }
       : null;
 

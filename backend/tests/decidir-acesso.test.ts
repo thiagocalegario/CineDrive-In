@@ -24,9 +24,9 @@ describe('decidirAcesso', () => {
 
   it('bloqueia sem assinatura ou com status não-ativa', () => {
     expect(decidirAcesso({ carteirinhaAtiva: true, assinatura: null, ultimoAcesso: null, agora }).autorizado).toBe(false);
-    const d = decidirAcesso({ carteirinhaAtiva: true, assinatura: assin({ status: 'cancelada' }), ultimoAcesso: null, agora });
+    const d = decidirAcesso({ carteirinhaAtiva: true, assinatura: assin({ status: 'pausada' }), ultimoAcesso: null, agora });
     expect(d.autorizado).toBe(false);
-    expect(d.motivo_bloqueio).toMatch(/assinatura/i);
+    expect(d.motivo_bloqueio).toMatch(/pagamento|cart[ãa]o/i);
   });
 
   it('bloqueia assinatura vencida', () => {
@@ -37,7 +37,7 @@ describe('decidirAcesso', () => {
       agora,
     });
     expect(d.autorizado).toBe(false);
-    expect(d.motivo_bloqueio).toMatch(/vencida/i);
+    expect(d.motivo_bloqueio).toBe('Assinatura encerrada');
   });
 
   it('bloqueia sem acessos (saldo 0, sem reset)', () => {
@@ -138,5 +138,106 @@ describe('decidirAcesso', () => {
       agora,
     });
     expect(naoDup.duplicado_hoje).toBe(false);
+  });
+
+  // O bug que motivou esta fatia: o cliente paga em dia, o MP estende a
+  // assinatura, e ele precisa continuar entrando depois de 30 dias.
+  it('autoriza cliente adimplente 40 dias depois da contratação', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({
+        data_vencimento: new Date('2026-09-01T00:00:00-03:00'),
+        data_proximo_reset: new Date('2026-09-01T00:00:00-03:00'),
+      }),
+      ultimoAcesso: null,
+      agora: new Date('2026-08-25T15:00:00-03:00'),
+    });
+    expect(d.autorizado).toBe(true);
+  });
+
+  // Cancelar interrompe a renovação, não o mês já pago.
+  it('autoriza assinatura cancelada dentro do período já pago', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ status: 'cancelada' }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.autorizado).toBe(true);
+  });
+
+  it('bloqueia assinatura cancelada depois do período pago', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({
+        status: 'cancelada',
+        data_vencimento: new Date('2026-07-01T00:00:00-03:00'),
+      }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.autorizado).toBe(false);
+    expect(d.motivo_bloqueio).toBe('Assinatura encerrada');
+  });
+
+  // Inadimplência não tem período pago a honrar.
+  it('bloqueia assinatura pausada por falta de pagamento', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ status: 'pausada' }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.autorizado).toBe(false);
+    expect(d.motivo_bloqueio).toMatch(/cart[ãa]o/i);
+  });
+
+  it('bloqueia assinatura pendente de confirmação', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ status: 'pendente' }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.autorizado).toBe(false);
+    expect(d.motivo_bloqueio).toBe('Assinatura não confirmada');
+  });
+
+  // O dinheiro voltou: não há período pago, mesmo com a data no futuro.
+  it('bloqueia assinatura estornada ainda dentro do período', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ status: 'cancelada', motivo_cancelamento: 'estorno' }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.autorizado).toBe(false);
+    expect(d.motivo_bloqueio).toMatch(/estorno/i);
+  });
+
+  it('bloqueia chargeback do mesmo jeito que estorno', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ status: 'cancelada', motivo_cancelamento: 'chargeback' }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.autorizado).toBe(false);
+  });
+
+  it('não repõe saldo de assinatura bloqueada', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({
+        status: 'pausada',
+        acessos_disponiveis: 0,
+        acessos_originais: 3,
+        data_proximo_reset: new Date('2026-07-01T00:00:00-03:00'),
+      }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.autorizado).toBe(false);
+    expect(d.reset_aplicado).toBe(false);
   });
 });
