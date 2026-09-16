@@ -1,3 +1,4 @@
+import { FieldValue } from 'firebase-admin/firestore';
 import { getFirestore } from '../config/firebase.js';
 import type { Assinatura, AssinaturaStatus, MotivoCancelamento, PlanoId } from '../types/models.js';
 import { tsParaDate } from './firestore-utils.js';
@@ -89,16 +90,70 @@ export interface CicloDeVidaPatch {
   status: AssinaturaStatus;
   /** Ausente preserva o vencimento gravado — o período que o cliente já pagou. */
   data_vencimento?: Date;
+  /** Motivo definitivo (estorno/chargeback): sempre grava, inclusive por cima de outro. */
   motivo_cancelamento?: MotivoCancelamento;
+  /**
+   * Motivo de fallback (`cliente`): só é gravado se nenhum outro já estiver no
+   * documento. Ver a nota sobre a corrida entre estorno e cancelamento abaixo.
+   */
+  motivo_cancelamento_se_ausente?: MotivoCancelamento;
+}
+
+function camposDoPatch(patch: CicloDeVidaPatch): Record<string, unknown> {
+  const dados: Record<string, unknown> = { status: patch.status, updated_at: new Date() };
+  if (patch.data_vencimento) dados['data_vencimento'] = patch.data_vencimento;
+
+  if (patch.status !== 'cancelada') {
+    // O motivo só descreve um cancelamento: quando a assinatura deixa de estar
+    // cancelada, o campo tem de sumir do documento. Sem isso, um estorno de
+    // cortesia (que não cancela o preapproval no MP) deixaria
+    // `motivo_cancelamento: 'estorno'` gravado para sempre, e a renovação
+    // seguinte — que volta o status para `ativa` via set(merge) — bloquearia um
+    // cliente pagante. FieldValue.delete() apaga de verdade; gravar `undefined`
+    // ou `null` não remove o campo no merge.
+    dados['motivo_cancelamento'] = FieldValue.delete();
+  } else if (patch.motivo_cancelamento) {
+    dados['motivo_cancelamento'] = patch.motivo_cancelamento;
+  }
+  return dados;
 }
 
 // Atualiza o ciclo de vida sem tocar em saldo nem em datas de reset: quem
 // manda nisso é o reset lazy (§5.3).
 export async function atualizarCicloDeVida(id: string, patch: CicloDeVidaPatch): Promise<void> {
-  const dados: Record<string, unknown> = { status: patch.status, updated_at: new Date() };
-  if (patch.data_vencimento) dados['data_vencimento'] = patch.data_vencimento;
-  if (patch.motivo_cancelamento) dados['motivo_cancelamento'] = patch.motivo_cancelamento;
-  await getFirestore().collection(COLLECTION).doc(id).set(dados, { merge: true });
+  const ref = getFirestore().collection(COLLECTION).doc(id);
+  const dados = camposDoPatch(patch);
+
+  const precisaDeFallback =
+    patch.status === 'cancelada' &&
+    !patch.motivo_cancelamento &&
+    !!patch.motivo_cancelamento_se_ausente;
+
+  if (!precisaDeFallback) {
+    await ref.set(dados, { merge: true });
+    return;
+  }
+
+  // Corrida entre estorno e cancelamento: o motivo é o único campo que não vem
+  // pronto do Mercado Pago — depende do que já está gravado. Estorno e
+  // cancelamento chegam em webhooks distintos e quase simultâneos, e um
+  // read-modify-write fora de transação deixa o cancelamento (que lê antes do
+  // estorno gravar e escreve depois) rebaixar `estorno` para `cliente`,
+  // perdendo o bloqueio. Escolhemos a transação em vez de só "não rebaixar" no
+  // serviço porque ela resolve as duas metades de uma vez: a leitura e a
+  // escrita ficam atômicas (o Firestore reexecuta o bloco se o documento mudar
+  // no meio) e a regra de precedência fica em um lugar só, o repositório.
+  await getFirestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const motivoAtual = snap.exists
+      ? (snap.data()?.['motivo_cancelamento'] as MotivoCancelamento | undefined)
+      : undefined;
+    tx.set(
+      ref,
+      { ...dados, motivo_cancelamento: motivoAtual ?? patch.motivo_cancelamento_se_ausente },
+      { merge: true },
+    );
+  });
 }
 
 // Idempotente por preapproval_id (id do documento). Não sobrescreve uma

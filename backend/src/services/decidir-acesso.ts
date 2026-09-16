@@ -78,7 +78,15 @@ function motivoBloqueioDaAssinatura(a: AssinaturaParaDecisao): string | null {
   if (a.status === 'pausada') return 'Pagamento pendente — peça para atualizar o cartão';
   if (a.status === 'pendente') return 'Assinatura não confirmada';
   if (!STATUS_COM_ACESSO.has(a.status)) return 'Assinatura inativa ou inexistente';
-  if (a.motivo_cancelamento && a.motivo_cancelamento in MENSAGEM_POR_MOTIVO_CANCELAMENTO) {
+  // O motivo só descreve um cancelamento — por isso só é consultado quando o
+  // status é `cancelada`. Lê-lo com status `ativa` bloquearia para sempre um
+  // cliente pagante: basta um estorno de cortesia sem cancelar o preapproval
+  // para o campo ficar gravado e sobreviver à reativação da assinatura.
+  if (
+    a.status === 'cancelada' &&
+    a.motivo_cancelamento &&
+    a.motivo_cancelamento in MENSAGEM_POR_MOTIVO_CANCELAMENTO
+  ) {
     return MENSAGEM_POR_MOTIVO_CANCELAMENTO[a.motivo_cancelamento];
   }
   return null;
@@ -110,7 +118,16 @@ export function decidirAcesso(e: EntradaDecisao): Decisao {
   if (motivoStatus) {
     return bloqueio(motivoStatus, { data_proximo_reset: a.data_proximo_reset });
   }
-  if (a.data_vencimento.getTime() < e.agora.getTime()) {
+  // A data de vencimento é o instante da PRÓXIMA COBRANÇA informado pelo
+  // Mercado Pago, não o fim de uma carência nossa. Enquanto o status é `ativa`
+  // ela não bloqueia: entre a cobrança e a chegada do webhook, e durante as
+  // retentativas do MP (que duram dias e mantêm o preapproval `authorized`), o
+  // cliente está em dia e seria barrado por uma data que já passou. Quem
+  // bloqueia inadimplência é o status `pausada` — a decisão de negócio delega
+  // a tolerância ao MP, sem prazo próprio nosso.
+  // Em `cancelada` a data volta a mandar: ali ela delimita o período já pago,
+  // que é justamente o que continuamos honrando depois do cancelamento.
+  if (a.status === 'cancelada' && a.data_vencimento.getTime() < e.agora.getTime()) {
     return bloqueio('Assinatura encerrada', { data_proximo_reset: a.data_proximo_reset });
   }
 

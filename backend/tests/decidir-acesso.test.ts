@@ -29,10 +29,27 @@ describe('decidirAcesso', () => {
     expect(d.motivo_bloqueio).toMatch(/pagamento|cart[ãa]o/i);
   });
 
-  it('bloqueia assinatura vencida', () => {
+  // data_vencimento é o instante da próxima cobrança do MP, não o fim de uma
+  // carência nossa: entre a cobrança e o webhook — e durante as retentativas,
+  // que duram dias com o preapproval ainda `authorized` — a data está no
+  // passado e o cliente está em dia. Quem bloqueia inadimplência é `pausada`.
+  it('autoriza assinatura ativa mesmo com data de vencimento no passado', () => {
     const d = decidirAcesso({
       carteirinhaAtiva: true,
       assinatura: assin({ data_vencimento: new Date('2026-07-01T00:00:00-03:00') }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.autorizado).toBe(true);
+  });
+
+  it('bloqueia assinatura cancelada com o período pago já vencido', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({
+        status: 'cancelada',
+        data_vencimento: new Date('2026-07-01T00:00:00-03:00'),
+      }),
       ultimoAcesso: null,
       agora,
     });
@@ -213,6 +230,21 @@ describe('decidirAcesso', () => {
     });
     expect(d.autorizado).toBe(false);
     expect(d.motivo_bloqueio).toMatch(/estorno/i);
+  });
+
+  // Estorno de cortesia sem cancelar o preapproval: o motivo fica gravado, a
+  // renovação seguinte devolve o status para `ativa` e o campo sobrevive ao
+  // set(merge). Ler o motivo fora de `cancelada` bloquearia esse cliente
+  // pagante para sempre — inclusive em documentos já poluídos.
+  it('ignora motivo_cancelamento residual quando a assinatura voltou a ficar ativa', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ status: 'ativa', motivo_cancelamento: 'estorno' }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.autorizado).toBe(true);
+    expect(d.motivo_bloqueio).toBeUndefined();
   });
 
   it('bloqueia chargeback do mesmo jeito que estorno', () => {

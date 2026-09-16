@@ -31,6 +31,7 @@ vi.mock('../src/services/confirmacao.service.js', () => ({
 
 import request from 'supertest';
 import { createApp } from '../src/app.js';
+import { logger } from '../src/config/logger.js';
 import { validarAssinaturaWebhook } from '../src/services/webhook-signature.js';
 import {
   buscarPreapproval,
@@ -46,6 +47,14 @@ import * as confirmacaoService from '../src/services/confirmacao.service.js';
 const app = createApp();
 
 const notif = { id: 'evt-1', type: 'subscription_preapproval', data: { id: 'pa-1' } };
+
+// Datas relativas ao relógio real. O serviço descarta next_payment_date fora de
+// uma faixa sã (1 ano atrás a 5 anos à frente), então uma data fixa faria a
+// suíte quebrar sozinha quando o calendário a ultrapassasse.
+const DIA_MS = 24 * 60 * 60 * 1000;
+function emDias(dias: number): Date {
+  return new Date(Date.now() + dias * DIA_MS);
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -186,6 +195,7 @@ describe('POST /api/webhooks/mercadopago', () => {
 
   // Renovação: o MP estende a assinatura e nós copiamos a data dele.
   it('atualiza vencimento e status de assinatura já existente', async () => {
+    const proximaCobranca = emDias(30);
     vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
       id: 'pa-1',
       plano: 'fan',
@@ -193,15 +203,15 @@ describe('POST /api/webhooks/mercadopago', () => {
       status: 'ativa',
       acessos_disponiveis: 2,
       pessoas_por_acesso: 1,
-      data_vencimento: new Date('2026-09-14T00:00:00Z'),
-      data_proximo_reset: new Date('2026-09-14T00:00:00Z'),
+      data_vencimento: emDias(-1),
+      data_proximo_reset: emDias(-1),
     });
     vi.mocked(buscarPreapproval).mockResolvedValue({
       id: 'pa-1',
       status: 'authorized',
       preapproval_plan_id: 'plan_fan_test',
       payer_id: 3563024306,
-      next_payment_date: '2026-10-14T11:09:13.000-04:00',
+      next_payment_date: proximaCobranca.toISOString(),
     });
 
     const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
@@ -210,8 +220,85 @@ describe('POST /api/webhooks/mercadopago', () => {
     expect(assinaturasRepo.criarSeNaoExiste).not.toHaveBeenCalled();
     expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalledWith('pa-1', {
       status: 'ativa',
-      data_vencimento: new Date('2026-10-14T11:09:13.000-04:00'),
+      data_vencimento: proximaCobranca,
     });
+  });
+
+  // next_payment_date é texto vindo de fora. Invalid Date faria o Admin SDK
+  // lançar: 500 no webhook, nada gravado em webhooks_recebidos e o MP
+  // reenviando o mesmo evento em laço.
+  it.each([
+    ['não parseável', 'amanhã de manhã'],
+    ['absurda (muito no passado)', '1999-01-01T00:00:00Z'],
+    ['absurda (muito no futuro)', '3000-01-01T00:00:00Z'],
+  ])('descarta next_payment_date %s e preserva o vencimento gravado', async (_caso, bruto) => {
+    const avisos = vi.spyOn(logger, 'warn');
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+      id: 'pa-1',
+      plano: 'fan',
+      id_cliente: 'cliente-123',
+      status: 'ativa',
+      acessos_disponiveis: 2,
+      pessoas_por_acesso: 1,
+      data_vencimento: emDias(10),
+      data_proximo_reset: emDias(10),
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'authorized',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+      next_payment_date: bruto,
+    });
+
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(res.status).toBe(200);
+    expect(res.body.resultado).toBe('sucesso');
+    expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalledWith('pa-1', { status: 'ativa' });
+    expect(avisos).toHaveBeenCalled();
+    avisos.mockRestore();
+  });
+
+  // Com billing_day fixo, "agora + 1 mês" erra: quem assina dia 28 num plano
+  // que cobra dia 10 tem a próxima cobrança em ~12 dias. Essa data é a que
+  // governa o acesso se o cliente cancelar no primeiro mês.
+  it('usa o next_payment_date do MP como vencimento ao criar a assinatura', async () => {
+    const proximaCobranca = emDias(12);
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'authorized',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+      payer_first_name: 'Test',
+      payer_last_name: 'User',
+      next_payment_date: proximaCobranca.toISOString(),
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    const nova = vi.mocked(assinaturasRepo.criarSeNaoExiste).mock.calls[0]![0]!;
+    expect(nova.data_vencimento).toEqual(proximaCobranca);
+    // O reset de saldo é mensal e independente do calendário de cobrança.
+    expect(nova.data_proximo_reset).not.toEqual(proximaCobranca);
+    expect(nova.data_proximo_reset.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('cai no vencimento de 1 mês quando o preapproval não traz data utilizável', async () => {
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'authorized',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+      next_payment_date: 'data-que-nao-parseia',
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    const nova = vi.mocked(assinaturasRepo.criarSeNaoExiste).mock.calls[0]![0]!;
+    expect(Number.isFinite(nova.data_vencimento.getTime())).toBe(true);
+    expect(nova.data_vencimento).toEqual(nova.data_proximo_reset);
+    expect(nova.data_vencimento.getTime()).toBeGreaterThan(Date.now());
   });
 
   it('marca como cancelada quando o MP cancela', async () => {
@@ -236,9 +323,11 @@ describe('POST /api/webhooks/mercadopago', () => {
 
     // Sem next_payment_date, a data_vencimento gravada é preservada — é
     // exatamente o período que o cliente pagou e tem direito de usar.
+    // O motivo vai como `se_ausente`: quem resolve a corrida com um estorno
+    // concorrente é a transação do repositório, não este serviço.
     expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalledWith('pa-1', {
       status: 'cancelada',
-      motivo_cancelamento: 'cliente',
+      motivo_cancelamento_se_ausente: 'cliente',
     });
   });
 
@@ -340,6 +429,7 @@ describe('POST /api/webhooks/mercadopago', () => {
   // renovação — o de pagamento também sincroniza, e quem chegar depois
   // reescreve o mesmo estado.
   it('sincroniza a assinatura no pagamento aprovado', async () => {
+    const proximaCobranca = emDias(60);
     vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
       payment_id: '999',
       status: 'approved',
@@ -356,7 +446,7 @@ describe('POST /api/webhooks/mercadopago', () => {
       status: 'authorized',
       preapproval_plan_id: 'plan_fan_test',
       payer_id: 3563024306,
-      next_payment_date: '2026-11-14T11:09:13.000-04:00',
+      next_payment_date: proximaCobranca.toISOString(),
     });
     vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
       id: 'pa-1',
@@ -373,7 +463,7 @@ describe('POST /api/webhooks/mercadopago', () => {
 
     expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalledWith('pa-1', {
       status: 'ativa',
-      data_vencimento: new Date('2026-11-14T11:09:13.000-04:00'),
+      data_vencimento: proximaCobranca,
     });
   });
 
@@ -434,6 +524,31 @@ describe('POST /api/webhooks/mercadopago', () => {
     expect(res.status).toBe(200);
     expect(res.body.resultado).toBe('ignorado');
     expect(assinaturasRepo.atualizarCicloDeVida).not.toHaveBeenCalled();
+  });
+
+  // Sem preapproval_id o estorno cairia calado no ramo genérico de "pagamento
+  // não aprovado" e o cliente seguiria entrando com o dinheiro devolvido.
+  it('avisa quando a devolução chega sem preapproval_id', async () => {
+    const avisos = vi.spyOn(logger, 'warn');
+    vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
+      payment_id: '999',
+      status: 'charged_back',
+    });
+    vi.mocked(buscarPagamento).mockResolvedValue({
+      payer_id: 3563024306,
+      email: 'comprador@teste.com',
+      status: 'charged_back',
+    });
+
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+    expect(res.status).toBe(200);
+    expect(avisos).toHaveBeenCalledWith(
+      expect.objectContaining({ motivo: 'chargeback' }),
+      expect.stringMatching(/sem preapproval_id/i),
+    );
+    expect(assinaturasRepo.atualizarCicloDeVida).not.toHaveBeenCalled();
+    avisos.mockRestore();
   });
 
   it('não envia e-mail de confirmação em pagamento estornado', async () => {

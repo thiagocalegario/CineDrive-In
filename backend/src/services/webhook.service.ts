@@ -27,6 +27,45 @@ function addMonths(date: Date, months: number): Date {
   return d;
 }
 
+const UM_ANO_MS = 365 * 24 * 60 * 60 * 1000;
+const MAX_ADIANTAMENTO_MS = 5 * UM_ANO_MS;
+
+// `next_payment_date` é texto vindo de fora e vira `data_vencimento` no
+// Firestore. Duas falhas justificam o guard:
+//  - string não parseável → `Invalid Date`, que o Admin SDK LANÇA ao converter:
+//    o webhook estoura 500, nada é gravado em `webhooks_recebidos` e o MP
+//    reenvia o mesmo evento em laço;
+//  - data válida porém absurda (ano 1970, ano 3000) → grava um vencimento que
+//    encerra na hora o período pago de quem cancelar, ou o estende por séculos.
+// Faixa aceita: de 1 ano atrás a 5 anos à frente. O limite inferior tolera
+// relógio fora de sincronia, cobrança atrasada e retentativa, que legitimamente
+// devolvem datas no passado recente; o superior é folgado porque nenhum ciclo
+// do MP (mensal, anual) chega perto disso — passar dele é dado corrompido.
+// Fora da faixa ou inválida, descarta-se a data e preserva-se a já gravada.
+function vencimentoDoPreapproval(bruto: string | undefined, preapprovalId: string): Date | null {
+  if (!bruto) return null;
+
+  const d = new Date(bruto);
+  if (!Number.isFinite(d.getTime())) {
+    logger.warn(
+      { preapproval: preapprovalId, next_payment_date: bruto },
+      'next_payment_date inválido — vencimento não atualizado',
+    );
+    return null;
+  }
+
+  const agora = Date.now();
+  if (d.getTime() < agora - UM_ANO_MS || d.getTime() > agora + MAX_ADIANTAMENTO_MS) {
+    logger.warn(
+      { preapproval: preapprovalId, next_payment_date: bruto },
+      'next_payment_date fora da faixa esperada — vencimento não atualizado',
+    );
+    return null;
+  }
+
+  return d;
+}
+
 type Finalizador = {
   ignorar: (erro?: string) => Promise<'ignorado'>;
   sucesso: () => Promise<'sucesso'>;
@@ -60,6 +99,13 @@ async function criarAssinatura(
   const agora = new Date();
   const proximoMes = addMonths(agora, 1);
 
+  // Mesmo na criação o Mercado Pago é a fonte da verdade do vencimento. Com
+  // `billing_day` fixo, `agora + 1 mês` erra: quem assina dia 28 num plano que
+  // cobra dia 10 tem a próxima cobrança em ~12 dias, não em 30. Essa data é a
+  // que governa o acesso se o cliente cancelar no primeiro mês. O fallback só
+  // existe para o preapproval que chega sem a data.
+  const dataVencimento = vencimentoDoPreapproval(pre.next_payment_date, dataId) ?? proximoMes;
+
   const novaAssinatura: NovaAssinatura = {
     id: dataId,
     id_cliente: cliente.id,
@@ -68,7 +114,9 @@ async function criarAssinatura(
     acessos_originais: config.acessos_mes,
     pessoas_por_acesso: config.pessoas_por_acesso,
     data_inicio: agora,
-    data_vencimento: proximoMes,
+    data_vencimento: dataVencimento,
+    // O reset de saldo é mensal e independente do calendário de cobrança do MP
+    // (§5.3), por isso continua sendo `agora + 1 mês`.
     data_proximo_reset: proximoMes,
     status: 'ativa',
     preapproval_id: dataId,
@@ -122,17 +170,20 @@ async function sincronizarAssinatura(
     return criarAssinatura(pre, dataId, fim);
   }
 
-  // Estorno e chargeback já foram registrados pelo evento de pagamento; não
-  // deixar o cancelamento subsequente sobrescrever o motivo real.
-  const motivo: MotivoCancelamento | undefined =
-    status === 'cancelada' && !existente.motivo_cancelamento ? 'cliente' : undefined;
+  const vencimento = vencimentoDoPreapproval(pre.next_payment_date, dataId);
 
   await assinaturasRepo.atualizarCicloDeVida(dataId, {
     status,
-    // Sem next_payment_date (acontece no cancelamento), preserva o vencimento
-    // gravado — é o período que o cliente pagou e tem direito de usar.
-    ...(pre.next_payment_date ? { data_vencimento: new Date(pre.next_payment_date) } : {}),
-    ...(motivo ? { motivo_cancelamento: motivo } : {}),
+    // Sem next_payment_date (acontece no cancelamento) ou com data inválida,
+    // preserva o vencimento gravado — é o período que o cliente pagou e tem
+    // direito de usar.
+    ...(vencimento ? { data_vencimento: vencimento } : {}),
+    // `se_ausente` porque estorno e chargeback já podem ter registrado o motivo
+    // real pelo evento de pagamento, e não podem ser rebaixados para `cliente`.
+    // Quem resolve a precedência é o repositório, em transação: ler o motivo
+    // aqui e gravar depois abriria uma janela para o estorno concorrente ser
+    // sobrescrito.
+    ...(status === 'cancelada' ? { motivo_cancelamento_se_ausente: 'cliente' as const } : {}),
   });
 
   return fim.sucesso();
@@ -170,6 +221,18 @@ async function processarPagamento(
   const pagamento = await buscarPagamento(auth.payment_id);
 
   const devolucao = STATUS_DE_DEVOLUCAO[pagamento.status];
+
+  // Sem preapproval_id não há a qual assinatura aplicar a devolução, e o caso
+  // cairia calado no ramo genérico de "pagamento não aprovado" — o cliente
+  // seguiria entrando com o dinheiro já devolvido. Alerta explícito para que
+  // alguém encerre a assinatura à mão.
+  if (devolucao && !auth.preapproval_id) {
+    logger.warn(
+      { authorized_payment: dataId, pagamento: auth.payment_id, motivo: devolucao },
+      'Devolução de pagamento sem preapproval_id — assinatura não pôde ser encerrada',
+    );
+  }
+
   if (devolucao && auth.preapproval_id) {
     // Webhook perdido: o preapproval nunca foi gravado. Sem essa checagem,
     // atualizarCicloDeVida (set com merge) criaria um documento incompleto —
