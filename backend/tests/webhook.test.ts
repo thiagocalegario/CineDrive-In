@@ -28,6 +28,10 @@ vi.mock('../src/services/carteirinha.service.js', () => ({
 vi.mock('../src/services/confirmacao.service.js', () => ({
   enviarSePrimeira: vi.fn(),
 }));
+vi.mock('../src/services/email.service.js', () => ({
+  enviarAvisoPausa: vi.fn(),
+  enviarAvisoCancelamento: vi.fn(),
+}));
 
 import request from 'supertest';
 import { createApp } from '../src/app.js';
@@ -43,6 +47,7 @@ import * as clientesRepo from '../src/services/clientes.repo.js';
 import * as assinaturasRepo from '../src/services/assinaturas.repo.js';
 import * as carteirinhaService from '../src/services/carteirinha.service.js';
 import * as confirmacaoService from '../src/services/confirmacao.service.js';
+import * as emailService from '../src/services/email.service.js';
 
 const app = createApp();
 
@@ -75,6 +80,8 @@ beforeEach(() => {
   vi.mocked(assinaturasRepo.atualizarCicloDeVida).mockResolvedValue();
   vi.mocked(carteirinhaService.gerar).mockResolvedValue(null);
   vi.mocked(confirmacaoService.enviarSePrimeira).mockResolvedValue();
+  vi.mocked(emailService.enviarAvisoPausa).mockResolvedValue();
+  vi.mocked(emailService.enviarAvisoCancelamento).mockResolvedValue();
 });
 
 describe('POST /api/webhooks/mercadopago', () => {
@@ -606,5 +613,131 @@ describe('POST /api/webhooks/mercadopago', () => {
         status: 'ativa',
       }),
     );
+  });
+
+  // --- Avisos por mudança de estado ---
+  // O gatilho é a TRANSIÇÃO, não o estado: sincronizarAssinatura regrava o
+  // mesmo status a cada notificação, e o MP reenvia. Disparar por estado
+  // encheria a caixa do cliente com o mesmo aviso.
+  // A data é fixada uma vez: duas chamadas a emDias() devolvem instantes
+  // diferentes por milissegundos, e a asserção compara Date por igualdade.
+  const fimDoPeriodo = emDias(20);
+
+  function assinaturaExistente(status: string) {
+    return {
+      id: 'pa-1',
+      plano: 'fan' as const,
+      id_cliente: 'cliente-123',
+      status,
+      acessos_disponiveis: 2,
+      pessoas_por_acesso: 1,
+      data_vencimento: fimDoPeriodo,
+      data_proximo_reset: fimDoPeriodo,
+    };
+  }
+
+  it('avisa o cliente quando a assinatura passa a pausada', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(assinaturaExistente('ativa'));
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cliente-123',
+      nome: 'Fulano',
+      email: 'cliente@teste.com',
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'paused',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(emailService.enviarAvisoPausa).toHaveBeenCalledWith(
+      expect.objectContaining({ para: 'cliente@teste.com', nome: 'Fulano' }),
+    );
+  });
+
+  it('não reenvia o aviso quando o MP repete o mesmo status', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(assinaturaExistente('pausada'));
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cliente-123',
+      nome: 'Fulano',
+      email: 'cliente@teste.com',
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'paused',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(emailService.enviarAvisoPausa).not.toHaveBeenCalled();
+  });
+
+  it('avisa o cliente quando a assinatura é cancelada, com a data final', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(assinaturaExistente('ativa'));
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cliente-123',
+      nome: 'Fulano',
+      email: 'cliente@teste.com',
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'cancelled',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(emailService.enviarAvisoCancelamento).toHaveBeenCalledWith(
+      expect.objectContaining({
+        para: 'cliente@teste.com',
+        validoAte: fimDoPeriodo,
+      }),
+    );
+  });
+
+  it('falha de e-mail não derruba a sincronização', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(assinaturaExistente('ativa'));
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cliente-123',
+      nome: 'Fulano',
+      email: 'cliente@teste.com',
+    });
+    vi.mocked(emailService.enviarAvisoPausa).mockRejectedValue(new Error('brevo fora do ar'));
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'paused',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+    });
+
+    const res = await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(res.status).toBe(200);
+    expect(res.body.resultado).toBe('sucesso');
+    expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalled();
+  });
+
+  it('não tenta avisar cliente sem e-mail', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(assinaturaExistente('ativa'));
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cliente-123',
+      nome: '',
+      email: '',
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'paused',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(emailService.enviarAvisoPausa).not.toHaveBeenCalled();
   });
 });

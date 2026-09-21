@@ -53,9 +53,14 @@ function renderResultado(data) {
     html += `<div class="alerta-desconto">🍿 ${escaparHtml(data.desconto_texto)}</div>`;
   }
 
-  if (data.duplicado_hoje) {
+  // Duplicidade bloqueia, mas o operador pode liberar a reentrada legítima
+  // (o cliente saiu e voltou) ou consertar um escaneamento duplicado.
+  if (data.duplicado_hoje && !data.autorizado) {
     html +=
-      '<div class="alerta-dup">⚠ Já houve um acesso hoje com esta carteirinha. Confira antes de liberar.</div>';
+      '<div class="alerta-dup">⚠ Esta carteirinha já entrou hoje.' +
+      `<button type="button" class="btn btn-liberar" data-codigo="${escaparHtml(ultimoCodigo)}">Liberar assim mesmo</button></div>`;
+  } else if (data.duplicado_hoje) {
+    html += '<div class="alerta-dup">⚠ Segunda entrada do dia, liberada pelo operador.</div>';
   }
 
   const meta = [];
@@ -65,13 +70,26 @@ function renderResultado(data) {
   if (meta.length) html += `<p class="meta">${meta.join(' &middot; ')}</p>`;
 
   el.innerHTML = html;
+
+  const btnLiberar = el.querySelector('.btn-liberar');
+  if (btnLiberar) {
+    btnLiberar.addEventListener('click', () => {
+      btnLiberar.disabled = true; // evita duplo clique debitar dois acessos
+      validarCodigo(btnLiberar.dataset.codigo, true);
+    });
+  }
+
   el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
+// Guardado para o botão de liberar duplicidade repetir a mesma validação.
+let ultimoCodigo = '';
+
 // Exposta globalmente para o leitor de QR (qr-scanner.js) também chamar.
-async function validarCodigo(codigo) {
+async function validarCodigo(codigo, permitirDuplicado = false) {
   codigo = (codigo || '').trim();
   if (!codigo) return;
+  ultimoCodigo = codigo;
 
   // Contagem informada pelo operador (planos por veículo). Vazio = teto do plano.
   const campoPessoas = $('pessoas');
@@ -85,7 +103,11 @@ async function validarCodigo(codigo) {
         'Content-Type': 'application/json',
         'x-operator-email': getOperador(),
       },
-      body: JSON.stringify({ codigo, ...(pessoas != null ? { pessoas } : {}) }),
+      body: JSON.stringify({
+        codigo,
+        ...(pessoas != null ? { pessoas } : {}),
+        ...(permitirDuplicado ? { permitir_duplicado: true } : {}),
+      }),
     });
     const data = await resp.json();
     renderResultado(data);

@@ -94,8 +94,10 @@ export interface Acesso {
   acessos_restantes_apos: number;
   status: AcessoStatus;
   motivo_bloqueio?: string;
-  /** Alerta, não bloqueio (§5.2). */
+  /** Segunda entrada no mesmo dia — bloqueia, salvo liberação do operador (§5.2). */
   duplicado_hoje: boolean;
+  /** E-mail do operador que liberou a segunda entrada do dia, quando houve. */
+  duplicado_liberado_por?: string;
   /** E-mail de quem validou, para auditoria. */
   operador: string;
   /** Registrado sem leitura de QR. */

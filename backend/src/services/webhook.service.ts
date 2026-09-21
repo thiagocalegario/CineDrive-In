@@ -14,7 +14,9 @@ import type { NovaAssinatura } from './assinaturas.repo.js';
 import * as carteirinhaService from './carteirinha.service.js';
 import * as confirmacaoService from './confirmacao.service.js';
 import { mapearStatusMP, STATUS_MP_CONHECIDOS } from './assinatura-status.js';
-import type { MotivoCancelamento } from '../types/models.js';
+import * as emailService from './email.service.js';
+import { env } from '../config/env.js';
+import type { AssinaturaStatus, MotivoCancelamento } from '../types/models.js';
 
 export type ResultadoProcessamento = 'sucesso' | 'ignorado' | 'duplicado';
 
@@ -186,7 +188,41 @@ async function sincronizarAssinatura(
     ...(status === 'cancelada' ? { motivo_cancelamento_se_ausente: 'cliente' as const } : {}),
   });
 
+  // O aviso vai só quando o estado MUDA. Disparar por estado encheria a caixa
+  // do cliente: o MP reenvia notificações e esta função regrava o mesmo status.
+  if (status !== existente.status) {
+    await avisarMudancaDeEstado(existente.id_cliente, status, vencimento ?? existente.data_vencimento);
+  }
+
   return fim.sucesso();
+}
+
+// Avisa o cliente sobre pausa e cancelamento. Best-effort: falha de e-mail
+// nunca derruba o webhook, senão o MP reenviaria por um problema do Brevo (§10).
+async function avisarMudancaDeEstado(
+  idCliente: string,
+  status: AssinaturaStatus,
+  validoAte: Date,
+): Promise<void> {
+  if (status !== 'pausada' && status !== 'cancelada') return;
+
+  try {
+    const cliente = await clientesRepo.buscarPorId(idCliente);
+    if (!cliente?.email) return;
+
+    const comum = {
+      para: cliente.email,
+      nome: cliente.nome,
+      linkDescadastro: `${env.PUBLIC_BASE_URL}/descadastro/${idCliente}`,
+    };
+    if (status === 'pausada') {
+      await emailService.enviarAvisoPausa(comum);
+    } else {
+      await emailService.enviarAvisoCancelamento({ ...comum, validoAte });
+    }
+  } catch (err) {
+    logger.error({ err, cliente: idCliente, status }, 'Falha ao avisar mudança de estado (não bloqueia)');
+  }
 }
 
 // Estorno e chargeback devolvem o dinheiro do período: o acesso acaba na hora.

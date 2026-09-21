@@ -138,23 +138,76 @@ describe('decidirAcesso', () => {
     expect(d.data_proximo_reset.getTime()).toBeGreaterThan(agora.getTime());
   });
 
-  it('marca duplicado_hoje sem bloquear', () => {
+  // Regra do clube: uma entrada por dia por carteirinha.
+  it('bloqueia a segunda entrada no mesmo dia', () => {
     const dup = decidirAcesso({
       carteirinhaAtiva: true,
       assinatura: assin(),
       ultimoAcesso: new Date('2026-07-23T10:00:00-03:00'),
       agora,
     });
-    expect(dup.autorizado).toBe(true);
+    expect(dup.autorizado).toBe(false);
     expect(dup.duplicado_hoje).toBe(true);
+    expect(dup.motivo_bloqueio).toMatch(/hoje/i);
+  });
 
+  it('não debita acesso quando bloqueia por duplicidade', () => {
+    const dup = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ acessos_disponiveis: 2 }),
+      ultimoAcesso: new Date('2026-07-23T10:00:00-03:00'),
+      agora,
+    });
+    expect(dup.acessos_restantes_apos).toBe(0);
+    expect(dup.pessoas).toBe(0);
+  });
+
+  it('autoriza entrada em dia diferente do último acesso', () => {
     const naoDup = decidirAcesso({
       carteirinhaAtiva: true,
       assinatura: assin(),
       ultimoAcesso: new Date('2026-07-22T23:00:00-03:00'),
       agora,
     });
+    expect(naoDup.autorizado).toBe(true);
     expect(naoDup.duplicado_hoje).toBe(false);
+  });
+
+  // O operador libera a reentrada legítima (o cliente saiu e voltou) ou
+  // conserta um escaneamento duplicado, e a exceção fica registrada.
+  it('deixa o operador liberar a segunda entrada do dia', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ acessos_disponiveis: 2 }),
+      ultimoAcesso: new Date('2026-07-23T10:00:00-03:00'),
+      agora,
+      permitirDuplicado: true,
+    });
+    expect(d.autorizado).toBe(true);
+    expect(d.duplicado_hoje).toBe(true);
+    expect(d.saldoFinal).toBe(1); // a liberação debita normalmente
+  });
+
+  it('a liberação do operador não burla as demais regras', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ status: 'pausada' }),
+      ultimoAcesso: new Date('2026-07-23T10:00:00-03:00'),
+      agora,
+      permitirDuplicado: true,
+    });
+    expect(d.autorizado).toBe(false);
+    expect(d.motivo_bloqueio).toMatch(/cart[ãa]o/i);
+  });
+
+  it('avisa o operador de que o saldo volta quando o cartão for atualizado', () => {
+    const d = decidirAcesso({
+      carteirinhaAtiva: true,
+      assinatura: assin({ status: 'pausada' }),
+      ultimoAcesso: null,
+      agora,
+    });
+    expect(d.motivo_bloqueio).toMatch(/ingressos voltam/i);
   });
 
   // O bug que motivou esta fatia: o cliente paga em dia, o MP estende a

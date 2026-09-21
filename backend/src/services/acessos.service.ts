@@ -20,6 +20,7 @@ interface EmailAcessoCtx {
 
 // Envio best-effort do e-mail de confirmação de acesso — nunca bloqueia a entrada (§5.2).
 async function enviarEmailAcesso(ctx: EmailAcessoCtx): Promise<void> {
+  const linkDescadastro = `${env.PUBLIC_BASE_URL}/descadastro/${ctx.idCliente}`;
   await emailService.enviarConfirmacaoAcesso({
     para: ctx.para,
     nome: ctx.nome,
@@ -27,8 +28,28 @@ async function enviarEmailAcesso(ctx: EmailAcessoCtx): Promise<void> {
     dataHora: ctx.dataHora,
     acessosRestantes: ctx.acessosRestantes,
     dataProximoReset: ctx.dataProximoReset,
-    linkDescadastro: `${env.PUBLIC_BASE_URL}/descadastro/${ctx.idCliente}`,
+    linkDescadastro,
   });
+
+  if (deveAvisarAcessosEsgotados({ autorizado: true, acessosRestantes: ctx.acessosRestantes })) {
+    await emailService.enviarAvisoAcessosEsgotados({
+      para: ctx.para,
+      nome: ctx.nome,
+      plano: verPlano(ctx.plano).nome,
+      dataProximoReset: ctx.dataProximoReset,
+      linkDescadastro,
+    });
+  }
+}
+
+// O aviso de saldo esgotado sai no momento em que o cliente usa o último
+// ingresso — ali ele ainda planeja a próxima ida. Avisar quando já foi barrado
+// no portão chega tarde demais.
+export function deveAvisarAcessosEsgotados(d: {
+  autorizado: boolean;
+  acessosRestantes: number;
+}): boolean {
+  return d.autorizado && d.acessosRestantes === 0;
 }
 
 export interface ValidarAcessoInput {
@@ -37,6 +58,8 @@ export interface ValidarAcessoInput {
   manual?: boolean;
   /** Quantas pessoas entraram, informado pelo operador nos planos por veículo. */
   pessoas?: number;
+  /** O operador confirmou a segunda entrada do dia. */
+  permitirDuplicado?: boolean;
 }
 
 export interface ResultadoAcesso {
@@ -120,6 +143,7 @@ export async function validarAcesso(input: ValidarAcessoInput): Promise<Resultad
       ultimoAcesso: cart['data_ultimo_acesso'] ? toDate(cart['data_ultimo_acesso']) : null,
       agora,
       ...(input.pessoas != null ? { pessoasInformadas: input.pessoas } : {}),
+      ...(input.permitirDuplicado ? { permitirDuplicado: true } : {}),
     });
 
     // --- ESCRITAS ---
@@ -144,6 +168,10 @@ export async function validarAcesso(input: ValidarAcessoInput): Promise<Resultad
       created_at: agora,
     };
     if (decisao.motivo_bloqueio) acesso['motivo_bloqueio'] = decisao.motivo_bloqueio;
+    // Exceção à regra de uma entrada por dia: fica gravado quem autorizou.
+    if (input.permitirDuplicado && decisao.duplicado_hoje && decisao.autorizado) {
+      acesso['duplicado_liberado_por'] = input.operador;
+    }
     tx.set(db.collection('acessos').doc(acessoId), acesso);
 
     if (decisao.autorizado) {

@@ -19,6 +19,11 @@ export interface EntradaDecisao {
    * (DRIVE). Ausente = o acesso cobre o teto do plano.
    */
   pessoasInformadas?: number;
+  /**
+   * O operador confirmou a segunda entrada do dia (reentrada legítima ou
+   * escaneamento duplicado). Não dispensa nenhuma outra regra.
+   */
+  permitirDuplicado?: boolean;
 }
 
 export interface Decisao {
@@ -75,7 +80,11 @@ const STATUS_COM_ACESSO = new Set(['ativa', 'cancelada']);
 
 // Mensagem para o operador, que lê isso com o cliente à frente.
 function motivoBloqueioDaAssinatura(a: AssinaturaParaDecisao): string | null {
-  if (a.status === 'pausada') return 'Pagamento pendente — peça para atualizar o cartão';
+  // O cliente vê ingressos na carteirinha e é barrado: sem dizer que eles
+  // voltam, o operador não tem o que responder na portaria.
+  if (a.status === 'pausada') {
+    return 'Renovação não paga — os ingressos voltam quando o cartão for atualizado';
+  }
   if (a.status === 'pendente') return 'Assinatura não confirmada';
   if (!STATUS_COM_ACESSO.has(a.status)) return 'Assinatura inativa ou inexistente';
   // O motivo só descreve um cancelamento — por isso só é consultado quando o
@@ -141,7 +150,17 @@ export function decidirAcesso(e: EntradaDecisao): Decisao {
     resetAplicado = true;
   }
 
+  // Uma entrada por dia por carteirinha. Só acesso autorizado grava
+  // `data_ultimo_acesso`, então uma tentativa recusada mais cedo não impede a
+  // entrada legítima depois.
   const duplicado = e.ultimoAcesso != null && mesmoDia(e.ultimoAcesso, e.agora);
+  if (duplicado && !e.permitirDuplicado) {
+    return bloqueio('Já entrou hoje com esta carteirinha', {
+      duplicado_hoje: true,
+      data_proximo_reset: dataReset,
+      reset_aplicado: resetAplicado,
+    });
+  }
 
   if (saldo <= 0) {
     return bloqueio('Sem acessos disponíveis', {

@@ -130,7 +130,8 @@ Benefícios não-quantitativos por plano (texto do anúncio, exibido na carteiri
 | `acessos_restantes_apos` | number | |
 | `status` | enum | `autorizado` \| `bloqueado` |
 | `motivo_bloqueio` | string? | |
-| `duplicado_hoje` | boolean | alerta, não bloqueio |
+| `duplicado_hoje` | boolean | segunda entrada no mesmo dia — bloqueia, salvo liberação do operador |
+| `duplicado_liberado_por` | string? | e-mail de quem liberou a segunda entrada, quando houve |
 | `operador` | string | e-mail de quem validou, para auditoria |
 | `manual` | boolean | registrado sem leitura de QR |
 | `created_at` | timestamp | |
@@ -175,8 +176,8 @@ Antes de processar qualquer webhook: verificar se o `id` já existe. Se existir,
    - assinatura com status `ativa` ou `cancelada` (cancelar interrompe a renovação, não o mês pago), sem estorno, e dentro da validade;
    - se `data_proximo_reset` já passou → executa o reset antes de validar (ver 5.3);
    - `acessos_disponiveis > 0`;
-   - se já houve acesso hoje com o mesmo QR → marca `duplicado_hoje = true`.
-5. Duplicação **alerta mas não bloqueia**: o operador confirma na tela.
+   - se já houve acesso hoje com a mesma carteirinha → **bloqueia** (uma entrada por dia).
+5. **Uma entrada por dia por carteirinha.** A segunda tentativa é bloqueada, mas o painel oferece "Liberar assim mesmo" para a reentrada legítima (o cliente saiu e voltou) ou o escaneamento duplicado. A liberação debita normalmente e grava `duplicado_liberado_por` com o operador, deixando a exceção auditável. Só acesso autorizado grava `data_ultimo_acesso`, então uma tentativa recusada mais cedo não impede a entrada de verdade depois.
 6. Se autorizado: debita **1 acesso** e grava em `acessos` com `pessoas` = o valor informado pelo operador, limitado a `1..pessoas_por_acesso` da assinatura; sem informação, assume o teto.
 7. Retorna o resultado ao painel com quantas pessoas o acesso cobre, o nome do plano e o **desconto da lanchonete**. E-mail de confirmação é enviado de forma assíncrona — falha de e-mail nunca bloqueia a entrada.
 
@@ -218,12 +219,17 @@ QR Code de no mínimo 200×200 px com quiet zone; código numérico alternativo;
 ### E-mails automáticos
 | E-mail | Gatilho | Conteúdo |
 |---|---|---|
-| Confirmação de assinatura | pagamento aprovado | dados do plano, PDF anexado, instruções, link de saldo |
-| Confirmação de acesso | cada entrada autorizada | data/hora, saldo restante, próximo reset, alerta se acabando |
-| Aviso de vencimento | 7 dias antes | data, link para renovar |
-| Reset mensal | dia 1º | novo saldo, data do próximo reset |
+| Confirmação de assinatura ✅ | pagamento aprovado | dados do plano, PDF anexado, instruções, link de saldo |
+| Confirmação de acesso ✅ | cada entrada autorizada | data/hora, saldo restante, próximo reset, alerta se acabando |
+| Assinatura suspensa ✅ | status muda para `pausada` | cobrança não aprovada, acesso suspenso, como reativar |
+| Cancelamento confirmado ✅ | status muda para `cancelada` | até que dia a carteirinha ainda funciona |
+| Ingressos esgotados ✅ | entrada autorizada que zera o saldo | data do próximo reset, plano |
+| Aviso de vencimento ⏳ | 7 dias antes | data, link para renovar |
+| Reset mensal ⏳ | dia 1º | novo saldo, data do próximo reset |
 
 Todos: template HTML responsivo, personalizado, branding do cinema, link de descadastro (LGPD).
+
+Os três avisos de ciclo de vida disparam por **mudança de estado**, nunca por estado: o webhook regrava o mesmo status a cada notificação repetida do Mercado Pago, e disparar por estado encheria a caixa do cliente. Os dois marcados com ⏳ dependem de agendamento (Railway Cron, §7) e ainda não existem.
 
 ---
 

@@ -15,6 +15,7 @@ export const validarAcesso = asyncHandler(async (req, res) => {
     codigo: parsed.data.codigo,
     operador,
     ...(parsed.data.pessoas != null ? { pessoas: parsed.data.pessoas } : {}),
+    ...(parsed.data.permitir_duplicado ? { permitirDuplicado: true } : {}),
   });
 
   // 200 sempre — bloqueado é um resultado de negócio (vermelho no painel), não erro HTTP.

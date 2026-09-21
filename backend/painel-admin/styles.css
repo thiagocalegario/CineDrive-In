@@ -206,6 +206,22 @@ input:focus {
 .resultado.bloqueado .selo {
   color: var(--vermelho);
 }
+.btn-liberar {
+  display: block;
+  margin-top: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--texto);
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.btn-liberar:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .alerta-desconto {
   margin-top: 14px;
   padding: 10px 12px;
