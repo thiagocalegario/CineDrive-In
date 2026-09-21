@@ -31,6 +31,8 @@ vi.mock('../src/services/confirmacao.service.js', () => ({
 vi.mock('../src/services/email.service.js', () => ({
   enviarAvisoPausa: vi.fn(),
   enviarAvisoCancelamento: vi.fn(),
+  enviarAvisoReativacao: vi.fn(),
+  enviarAvisoRenovacao: vi.fn(),
 }));
 
 import request from 'supertest';
@@ -82,6 +84,8 @@ beforeEach(() => {
   vi.mocked(confirmacaoService.enviarSePrimeira).mockResolvedValue();
   vi.mocked(emailService.enviarAvisoPausa).mockResolvedValue();
   vi.mocked(emailService.enviarAvisoCancelamento).mockResolvedValue();
+  vi.mocked(emailService.enviarAvisoReativacao).mockResolvedValue();
+  vi.mocked(emailService.enviarAvisoRenovacao).mockResolvedValue();
 });
 
 describe('POST /api/webhooks/mercadopago', () => {
@@ -720,6 +724,98 @@ describe('POST /api/webhooks/mercadopago', () => {
     expect(res.status).toBe(200);
     expect(res.body.resultado).toBe('sucesso');
     expect(assinaturasRepo.atualizarCicloDeVida).toHaveBeenCalled();
+  });
+
+  // Fecha o ciclo que o e-mail de suspensão abriu: ele prometeu que os
+  // ingressos voltam ao atualizar o cartão, e este confirma que voltaram.
+  it('avisa o cliente quando a assinatura sai da pausa', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(assinaturaExistente('pausada'));
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cliente-123',
+      nome: 'Fulano',
+      email: 'cliente@teste.com',
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'authorized',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+      next_payment_date: emDias(30).toISOString(),
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(emailService.enviarAvisoReativacao).toHaveBeenCalledWith(
+      expect.objectContaining({ para: 'cliente@teste.com', acessos: 2 }),
+    );
+  });
+
+  it('não avisa reativação quando a assinatura já estava ativa', async () => {
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue(assinaturaExistente('ativa'));
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cliente-123',
+      nome: 'Fulano',
+      email: 'cliente@teste.com',
+    });
+    vi.mocked(buscarPreapproval).mockResolvedValue({
+      id: 'pa-1',
+      status: 'authorized',
+      preapproval_plan_id: 'plan_fan_test',
+      payer_id: 3563024306,
+      next_payment_date: emDias(30).toISOString(),
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notif);
+
+    expect(emailService.enviarAvisoReativacao).not.toHaveBeenCalled();
+  });
+
+  // Na primeira compra quem avisa é o e-mail de contratação, com o PDF. Da
+  // segunda cobrança em diante, este confirma que os ingressos do mês chegaram.
+  it('avisa a renovação quando o pagamento é aprovado numa assinatura já confirmada', async () => {
+    vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
+      payment_id: '999',
+      status: 'approved',
+      preapproval_id: 'pa-1',
+    });
+    vi.mocked(buscarPagamento).mockResolvedValue({
+      payer_id: 3563024306,
+      email: 'cliente@teste.com',
+      nome: 'Fulano',
+      status: 'approved',
+    });
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+      ...assinaturaExistente('ativa'),
+      email_confirmacao_enviado: true,
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+    expect(emailService.enviarAvisoRenovacao).toHaveBeenCalledWith(
+      expect.objectContaining({ para: 'cliente@teste.com', acessos: 2 }),
+    );
+  });
+
+  it('não avisa renovação na primeira cobrança da assinatura', async () => {
+    vi.mocked(buscarAuthorizedPayment).mockResolvedValue({
+      payment_id: '999',
+      status: 'approved',
+      preapproval_id: 'pa-1',
+    });
+    vi.mocked(buscarPagamento).mockResolvedValue({
+      payer_id: 3563024306,
+      email: 'cliente@teste.com',
+      nome: 'Fulano',
+      status: 'approved',
+    });
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+      ...assinaturaExistente('ativa'),
+      email_confirmacao_enviado: false,
+    });
+
+    await request(app).post('/api/webhooks/mercadopago').send(notifPagamento);
+
+    expect(emailService.enviarAvisoRenovacao).not.toHaveBeenCalled();
   });
 
   it('não tenta avisar cliente sem e-mail', async () => {

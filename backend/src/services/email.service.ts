@@ -275,3 +275,76 @@ export async function enviarAvisoAcessosEsgotados(p: AvisoAcessosEsgotadosParams
 
   await getBrevo().sendTransacEmail(email);
 }
+
+export interface AvisoRenovacaoParams {
+  para: string;
+  nome: string;
+  plano: string;
+  /** Ingressos do plano liberados para o novo mês. */
+  acessos: number;
+  dataProximoReset: Date;
+  linkDescadastro: string;
+}
+
+function blocoIngressos(acessos: number, plano: string, proximoReset: Date): string {
+  const ingressos = acessos === 1 ? '1 ingresso' : `${acessos} ingressos`;
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e3e8ec;border-radius:8px;">
+      <tr><td style="padding:14px 16px;">
+        <strong style="color:#0088C2;font-size:15px;">${ingressos} liberados</strong><br>
+        <span style="color:#5A6B75;font-size:13px;">Plano ${escapeHtml(plano)} &middot; próxima renovação em ${formatarData(proximoReset)}</span>
+      </td></tr>
+    </table>`;
+}
+
+export function montarHtmlRenovacao(p: AvisoRenovacaoParams): string {
+  const saudacao = p.nome ? `Olá ${escapeHtml(p.nome)},` : 'Olá,';
+  const conteudo = `
+    <h1 style="font-size:20px;margin:0 0 8px;">Pagamento recebido</h1>
+    <p style="margin:0 0 16px;color:#5A6B75;font-size:14px;">${saudacao} sua assinatura foi renovada e os ingressos deste mês já estão disponíveis.</p>
+    ${blocoIngressos(p.acessos, p.plano, p.dataProximoReset)}
+    <p style="margin:16px 0 0;font-size:12px;color:#9aa7b0;">Os acessos não acumulam: o que não for usado neste mês é perdido.</p>`;
+  const rodape = `Cine Drive-In<br>
+    Não quer mais receber estes e-mails? <a href="${p.linkDescadastro}" style="color:#9aa7b0;">Descadastrar</a>.`;
+  return envelope(conteudo, rodape);
+}
+
+export async function enviarAvisoRenovacao(p: AvisoRenovacaoParams): Promise<void> {
+  const to = montarTo(p.para, p.nome);
+  if (!to) return;
+
+  const email = new brevo.SendSmtpEmail();
+  email.subject = 'Assinatura renovada — seus ingressos do mês chegaram';
+  email.sender = { email: env.EMAIL_FROM, name: env.EMAIL_FROM_NAME };
+  email.to = to;
+  email.htmlContent = montarHtmlRenovacao(p);
+
+  await getBrevo().sendTransacEmail(email);
+}
+
+// Reativação tem texto próprio: este cliente ficou bloqueado e pode ter ido ao
+// cinema à toa, então o e-mail reconhece isso em vez de só anunciar ingressos.
+export function montarHtmlReativacao(p: AvisoRenovacaoParams): string {
+  const saudacao = p.nome ? `Olá ${escapeHtml(p.nome)},` : 'Olá,';
+  const conteudo = `
+    <h1 style="font-size:20px;margin:0 0 8px;">Tudo certo com seu pagamento</h1>
+    <p style="margin:0 0 16px;color:#5A6B75;font-size:14px;">${saudacao} a cobrança foi aprovada e sua assinatura voltou a funcionar. Desculpe o transtorno se você chegou a ser barrado na entrada.</p>
+    ${blocoIngressos(p.acessos, p.plano, p.dataProximoReset)}
+    <p style="margin:16px 0 0;font-size:13px;color:#5A6B75;">É só apresentar a mesma carteirinha de sempre — ela continua valendo.</p>`;
+  const rodape = `Cine Drive-In<br>
+    Não quer mais receber estes e-mails? <a href="${p.linkDescadastro}" style="color:#9aa7b0;">Descadastrar</a>.`;
+  return envelope(conteudo, rodape);
+}
+
+export async function enviarAvisoReativacao(p: AvisoRenovacaoParams): Promise<void> {
+  const to = montarTo(p.para, p.nome);
+  if (!to) return;
+
+  const email = new brevo.SendSmtpEmail();
+  email.subject = 'Sua assinatura do Cine Drive-In voltou a funcionar';
+  email.sender = { email: env.EMAIL_FROM, name: env.EMAIL_FROM_NAME };
+  email.to = to;
+  email.htmlContent = montarHtmlReativacao(p);
+
+  await getBrevo().sendTransacEmail(email);
+}

@@ -15,6 +15,7 @@ import * as carteirinhaService from './carteirinha.service.js';
 import * as confirmacaoService from './confirmacao.service.js';
 import { mapearStatusMP, STATUS_MP_CONHECIDOS } from './assinatura-status.js';
 import * as emailService from './email.service.js';
+import { verPlano } from './plano-view.js';
 import { env } from '../config/env.js';
 import type { AssinaturaStatus, MotivoCancelamento } from '../types/models.js';
 
@@ -191,7 +192,7 @@ async function sincronizarAssinatura(
   // O aviso vai só quando o estado MUDA. Disparar por estado encheria a caixa
   // do cliente: o MP reenvia notificações e esta função regrava o mesmo status.
   if (status !== existente.status) {
-    await avisarMudancaDeEstado(existente.id_cliente, status, vencimento ?? existente.data_vencimento);
+    await avisarMudancaDeEstado(existente, status, vencimento ?? existente.data_vencimento);
   }
 
   return fim.sucesso();
@@ -200,12 +201,16 @@ async function sincronizarAssinatura(
 // Avisa o cliente sobre pausa e cancelamento. Best-effort: falha de e-mail
 // nunca derruba o webhook, senão o MP reenviaria por um problema do Brevo (§10).
 async function avisarMudancaDeEstado(
-  idCliente: string,
+  anterior: assinaturasRepo.AssinaturaDetalhe,
   status: AssinaturaStatus,
   validoAte: Date,
 ): Promise<void> {
-  if (status !== 'pausada' && status !== 'cancelada') return;
+  // Só três transições falam com o cliente. Voltar de `cancelada` para `ativa`
+  // não acontece no MP (assinatura cancelada não revive), então fica de fora.
+  const reativou = status === 'ativa' && anterior.status === 'pausada';
+  if (status !== 'pausada' && status !== 'cancelada' && !reativou) return;
 
+  const idCliente = anterior.id_cliente;
   try {
     const cliente = await clientesRepo.buscarPorId(idCliente);
     if (!cliente?.email) return;
@@ -217,11 +222,39 @@ async function avisarMudancaDeEstado(
     };
     if (status === 'pausada') {
       await emailService.enviarAvisoPausa(comum);
-    } else {
+    } else if (status === 'cancelada') {
       await emailService.enviarAvisoCancelamento({ ...comum, validoAte });
+    } else {
+      await emailService.enviarAvisoReativacao({
+        ...comum,
+        plano: verPlano(anterior.plano).nome,
+        acessos: anterior.acessos_originais ?? PLANOS[anterior.plano].acessos_mes,
+        dataProximoReset: anterior.data_proximo_reset,
+      });
     }
   } catch (err) {
     logger.error({ err, cliente: idCliente, status }, 'Falha ao avisar mudança de estado (não bloqueia)');
+  }
+}
+
+// Renovação: da segunda cobrança em diante. Na primeira quem avisa é o e-mail
+// de contratação, com o PDF — por isso a flag de confirmação já enviada é o
+// que distingue os dois casos.
+async function avisarRenovacao(preapprovalId: string, email: string, nome: string): Promise<void> {
+  try {
+    const assinatura = await assinaturasRepo.buscarPorId(preapprovalId);
+    if (!assinatura?.email_confirmacao_enviado) return;
+
+    await emailService.enviarAvisoRenovacao({
+      para: email,
+      nome,
+      plano: verPlano(assinatura.plano).nome,
+      acessos: assinatura.acessos_originais ?? PLANOS[assinatura.plano].acessos_mes,
+      dataProximoReset: assinatura.data_proximo_reset,
+      linkDescadastro: `${env.PUBLIC_BASE_URL}/descadastro/${assinatura.id_cliente}`,
+    });
+  } catch (err) {
+    logger.error({ err, preapproval: preapprovalId }, 'Falha ao avisar renovação (não bloqueia)');
   }
 }
 
@@ -308,6 +341,11 @@ async function processarPagamento(
 
   // E-mail de confirmação (uma única vez por assinatura), best-effort.
   if (auth.preapproval_id && pagamento.email) {
+    // A ordem importa: `avisarRenovacao` lê a flag de confirmação já enviada
+    // para saber se esta é a primeira cobrança. Se rodasse depois do
+    // `enviarSePrimeira`, a flag recém-gravada faria a primeira compra receber
+    // os dois e-mails.
+    await avisarRenovacao(auth.preapproval_id, pagamento.email, pagamento.nome ?? '');
     await confirmacaoService.enviarSePrimeira(auth.preapproval_id, pagamento.email, pagamento.nome ?? '');
   }
 

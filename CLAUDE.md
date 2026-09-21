@@ -224,12 +224,17 @@ QR Code de no mínimo 200×200 px com quiet zone; código numérico alternativo;
 | Assinatura suspensa ✅ | status muda para `pausada` | cobrança não aprovada, acesso suspenso, como reativar |
 | Cancelamento confirmado ✅ | status muda para `cancelada` | até que dia a carteirinha ainda funciona |
 | Ingressos esgotados ✅ | entrada autorizada que zera o saldo | data do próximo reset, plano |
+| Assinatura renovada ✅ | cobrança aprovada da 2ª em diante | ingressos do novo mês, próxima renovação |
+| Assinatura reativada ✅ | status volta de `pausada` para `ativa` | pagamento regularizado, ingressos de volta |
 | Aviso de vencimento ⏳ | 7 dias antes | data, link para renovar |
-| Reset mensal ⏳ | dia 1º | novo saldo, data do próximo reset |
 
 Todos: template HTML responsivo, personalizado, branding do cinema, link de descadastro (LGPD).
 
-Os três avisos de ciclo de vida disparam por **mudança de estado**, nunca por estado: o webhook regrava o mesmo status a cada notificação repetida do Mercado Pago, e disparar por estado encheria a caixa do cliente. Os dois marcados com ⏳ dependem de agendamento (Railway Cron, §7) e ainda não existem.
+Os avisos de ciclo de vida disparam por **mudança de estado**, nunca por estado: o webhook regrava o mesmo status a cada notificação repetida do Mercado Pago, e disparar por estado encheria a caixa do cliente.
+
+**O e-mail de renovação é disparado pelo pagamento, não pelo reset de saldo.** O reset é lazy (§5.3): ele só acontece quando o cliente aparece na portaria, então um e-mail preso a ele chegaria com o cliente já no portão. A cobrança aprovada chega por webhook no dia certo, que é quando o aviso serve para alguma coisa. Isso também dispensa agendamento — só o aviso de vencimento (⏳) ainda depende do Railway Cron (§7).
+
+A distinção entre primeira cobrança e renovação usa `email_confirmacao_enviado`: na primeira quem avisa é a confirmação de assinatura, com o PDF anexado.
 
 ---
 

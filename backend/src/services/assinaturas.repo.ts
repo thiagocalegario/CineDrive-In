@@ -36,6 +36,11 @@ export interface AssinaturaDetalhe {
   data_vencimento: Date;
   data_proximo_reset: Date;
   motivo_cancelamento?: MotivoCancelamento;
+  /** Distingue renovação de primeira cobrança: na primeira, quem avisa é o
+   *  e-mail de contratação, com o PDF anexado. */
+  email_confirmacao_enviado?: boolean;
+  /** Ingressos do plano, para anunciar o saldo do novo mês na renovação. */
+  acessos_originais?: number;
 }
 
 export interface AssinaturaLista {
@@ -76,6 +81,8 @@ export async function buscarPorId(id: string): Promise<AssinaturaDetalhe | null>
     ...(d['motivo_cancelamento']
       ? { motivo_cancelamento: d['motivo_cancelamento'] as MotivoCancelamento }
       : {}),
+    email_confirmacao_enviado: d['email_confirmacao_enviado'] as boolean | undefined,
+    acessos_originais: d['acessos_originais'] as number | undefined,
   };
 }
 
