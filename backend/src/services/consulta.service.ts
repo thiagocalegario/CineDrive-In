@@ -14,6 +14,7 @@ export interface ConsultaCarteirinha {
   email?: string;
   plano?: string;
   status_assinatura?: string;
+  motivo_cancelamento?: string;
   acessos_disponiveis?: number;
   pessoas_por_acesso?: number;
   data_vencimento?: string;
@@ -48,6 +49,7 @@ export async function consultarCarteirinha(numero: string): Promise<ConsultaCart
     email: cli?.email || undefined,
     plano: assin ? (PLANOS[assin.plano as PlanoId]?.nome ?? assin.plano) : undefined,
     status_assinatura: assin?.status,
+    ...(assin?.motivo_cancelamento ? { motivo_cancelamento: assin.motivo_cancelamento } : {}),
     acessos_disponiveis: assin?.acessos_disponiveis,
     pessoas_por_acesso: assin?.pessoas_por_acesso,
     data_vencimento: assin?.data_vencimento.toISOString(),

@@ -13,6 +13,7 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "criar-planos": "tsx scripts/criar-planos-mp.ts",
+    "operador": "tsx scripts/marcar-operador.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },

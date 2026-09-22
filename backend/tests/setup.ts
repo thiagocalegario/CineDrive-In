@@ -25,4 +25,5 @@ process.env.EMAIL_FROM_NAME = 'Cine Drive-In (teste)';
 process.env.PUBLIC_BASE_URL = 'http://localhost:3000';
 process.env.WEBHOOK_URL = 'http://localhost:3000/api/webhooks/mercadopago';
 
-process.env.ADMIN_ALLOWED_EMAILS = 'operador@test-project.com';
+process.env.FIREBASE_API_KEY = 'AIza-test-key';
+process.env.FIREBASE_AUTH_DOMAIN = 'test-project.firebaseapp.com';

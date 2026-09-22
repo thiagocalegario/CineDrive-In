@@ -77,18 +77,37 @@ Substitui as duas checagens atuais de `decidir-acesso.ts`:
 
 ```
 acesso permitido  se  status ∈ {ativa, cancelada}
-                  E  motivo_cancelamento ∉ {estorno, chargeback}
-                  E  data_vencimento >= agora
+                  E  (status = ativa
+                      OU  (motivo_cancelamento ∉ {estorno, chargeback}
+                           E  data_vencimento >= agora))
 ```
 
-Cancelar apenas interrompe a renovação; quem decide até quando o cliente entra é a
-`data_vencimento`. `pausada` e `pendente` bloqueiam de imediato, porque nesses casos não
-existe período pago a honrar.
+Ou seja: com `status = ativa` nada mais bloqueia; `motivo_cancelamento` e `data_vencimento` só
+são consultados quando o status é `cancelada`. `pausada` e `pendente` bloqueiam de imediato,
+porque nesses casos não existe período pago a honrar.
+
+**Por que a data não bloqueia quem está `ativa`** *(correção de 15/09/2026, revisão final)*.
+A versão anterior desta seção dizia `data_vencimento >= agora` para todos os status, o que
+contradizia a decisão de negócio "bloqueia quando o Mercado Pago pausar a assinatura, sem
+prazo próprio nosso". `next_payment_date` é o **instante da próxima cobrança**, não o fim de
+uma carência: assim que ele passa, e até o webhook da renovação chegar, a data está no passado
+com o cliente em dia. Pior, nas retentativas de cobrança o MP mantém o preapproval
+`authorized` por dias — exatamente a tolerância que decidimos delegar a ele. Fazer a data
+bloquear criaria um segundo prazo de carência, mais curto que o do MP e desalinhado dele, que
+é a classe de erro que esta fatia veio eliminar. A contradição foi resolvida em favor da
+decisão de negócio: quem bloqueia inadimplência é o status `pausada`.
+
+Em `cancelada` a data volta a mandar, porque ali ela significa outra coisa: é o fim do período
+já pago, que continuamos honrando porque cancelar interrompe a renovação, não o mês pago.
 
 A cláusula do `motivo_cancelamento` existe porque estorno e chargeback devolvem o dinheiro do
 período: não há período pago a honrar, mesmo que a `data_vencimento` ainda esteja no futuro.
 Bloquear por motivo, e não por manipulação de data, deixa a regra explícita e auditável —
 ajustar `data_vencimento = agora` faria o bloqueio depender de um milissegundo na comparação.
+O motivo também só é lido em `cancelada`: o campo sobrevive a um documento que volta a `ativa`
+(estorno de cortesia sem cancelar o preapproval no MP), e lê-lo fora desse status bloquearia
+um cliente pagante para sempre. A escrita cuida da outra ponta, apagando o campo quando o
+status deixa de ser `cancelada`.
 
 Mensagens de bloqueio, específicas porque quem lê é o operador com o cliente à frente:
 
@@ -96,8 +115,8 @@ Mensagens de bloqueio, específicas porque quem lê é o operador com o cliente 
 |---|---|
 | `pausada` | Pagamento pendente — peça para atualizar o cartão |
 | `pendente` | Assinatura não confirmada |
-| estorno ou chargeback | Assinatura cancelada por estorno |
-| `data_vencimento` no passado | Assinatura encerrada |
+| estorno ou chargeback (em `cancelada`) | Assinatura cancelada por estorno |
+| `cancelada` com `data_vencimento` no passado | Assinatura encerrada |
 | carteirinha inativa | Carteirinha inativa *(inalterada)* |
 
 A ordem de avaliação do `decidir-acesso` permanece: carteirinha, assinatura, vencimento,
@@ -129,6 +148,22 @@ classe de problema que causou a falha do e-mail de confirmação em 14/09.
 `next_payment_date` vazio. Nesse caso a `data_vencimento` já gravada é preservada — sobrescrever
 apagaria justamente o período que o cliente pagou.
 
+**Validação da data** *(revisão final, 15/09/2026)*: `next_payment_date` é texto vindo de fora
+e vira `data_vencimento` no Firestore. String não parseável produz `Invalid Date`, que o Admin
+SDK **lança** ao converter: o webhook estouraria 500, nada seria gravado em
+`webhooks_recebidos` e o MP reenviaria o evento em laço. Data válida porém absurda é a variante
+silenciosa. Datas inválidas ou fora de uma faixa sã (de 1 ano atrás a 5 anos à frente) são
+descartadas com `logger.warn`, preservando o vencimento gravado. O limite inferior tolera
+cobrança atrasada, retentativa e relógio fora de sincronia; o superior é folgado porque nenhum
+ciclo do MP chega perto disso.
+
+**A criação usa a mesma data** *(revisão final, 15/09/2026)*: `criarAssinatura` também grava
+`next_payment_date` como `data_vencimento`, com fallback para `agora + 1 mês`. Com `billing_day`
+fixo, quem assina dia 28 num plano que cobra dia 10 tem a próxima cobrança em ~12 dias — e essa
+data é a que governa o acesso se o cliente cancelar no primeiro mês. `data_proximo_reset`
+continua sendo `agora + 1 mês`: o reset de saldo é mensal e independente do calendário de
+cobrança (§5.3).
+
 ### `mapearStatusMP(status)` — novo, função pura
 
 Traduz o status do MP para o nosso. Testável isoladamente. Status desconhecido é tratado como
@@ -141,6 +176,18 @@ Pagamento com status `refunded` ou `charged_back` encerra o período pago na hor
 `status = cancelada` e `motivo_cancelamento` preenchido (`estorno` ou `chargeback`). A
 `data_vencimento` **não** é manipulada — quem bloqueia é a cláusula do motivo na regra de
 acesso, o que mantém o registro do período originalmente contratado intacto para auditoria.
+
+**Precedência do motivo** *(revisão final, 15/09/2026)*: estorno e cancelamento chegam em
+webhooks distintos e quase simultâneos, e o motivo é o único campo que não vem pronto do MP —
+depende do que já está gravado. Um read-modify-write no serviço deixaria o cancelamento ler
+antes do estorno gravar e escrever depois, rebaixando `estorno` para `cliente` e perdendo o
+bloqueio. Por isso o repositório resolve a precedência em transação: `estorno`/`chargeback`
+gravam sempre, e `cliente` só entra se nenhum motivo estiver no documento.
+
+**Devolução sem `preapproval_id`** *(revisão final, 15/09/2026)*: sem esse id não há a qual
+assinatura aplicar o encerramento e o caso cairia calado no ramo genérico de "pagamento não
+aprovado", com o cliente continuando a entrar. Registra `logger.warn` específico para que
+alguém encerre a assinatura à mão.
 
 O enriquecimento de cliente e o e-mail de confirmação continuam como estão.
 

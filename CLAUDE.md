@@ -100,7 +100,8 @@ Benefícios não-quantitativos por plano (texto do anúncio, exibido na carteiri
 | `data_inicio` | timestamp | |
 | `data_vencimento` | timestamp | |
 | `data_proximo_reset` | timestamp | usado pelo reset lazy |
-| `status` | enum | `ativa` \| `cancelada` \| `vencida` \| `pendente` |
+| `status` | enum | `ativa` \| `cancelada` \| `pausada` \| `vencida` \| `pendente` |
+| `motivo_cancelamento` | string? | `estorno` \| `chargeback` \| `cliente` |
 | `preapproval_id` | string | ID da assinatura recorrente no Mercado Pago |
 | `created_at` / `updated_at` | timestamp | |
 
@@ -129,7 +130,8 @@ Benefícios não-quantitativos por plano (texto do anúncio, exibido na carteiri
 | `acessos_restantes_apos` | number | |
 | `status` | enum | `autorizado` \| `bloqueado` |
 | `motivo_bloqueio` | string? | |
-| `duplicado_hoje` | boolean | alerta, não bloqueio |
+| `duplicado_hoje` | boolean | segunda entrada no mesmo dia — bloqueia, salvo liberação do operador |
+| `duplicado_liberado_por` | string? | e-mail de quem liberou a segunda entrada, quando houve |
 | `operador` | string | e-mail de quem validou, para auditoria |
 | `manual` | boolean | registrado sem leitura de QR |
 | `created_at` | timestamp | |
@@ -171,11 +173,11 @@ Antes de processar qualquer webhook: verificar se o `id` já existe. Se existir,
 3. Painel chama `POST /api/acessos/validar`.
 4. Backend, **em uma transação do Firestore**, verifica nesta ordem:
    - carteirinha existe e está ativa;
-   - assinatura com status `ativa` e dentro da validade;
+   - assinatura com status `ativa` ou `cancelada` (cancelar interrompe a renovação, não o mês pago), sem estorno, e dentro da validade;
    - se `data_proximo_reset` já passou → executa o reset antes de validar (ver 5.3);
    - `acessos_disponiveis > 0`;
-   - se já houve acesso hoje com o mesmo QR → marca `duplicado_hoje = true`.
-5. Duplicação **alerta mas não bloqueia**: o operador confirma na tela.
+   - se já houve acesso hoje com a mesma carteirinha → **bloqueia** (uma entrada por dia).
+5. **Uma entrada por dia por carteirinha.** A segunda tentativa é bloqueada, mas o painel oferece "Liberar assim mesmo" para a reentrada legítima (o cliente saiu e voltou) ou o escaneamento duplicado. A liberação debita normalmente e grava `duplicado_liberado_por` com o operador, deixando a exceção auditável. Só acesso autorizado grava `data_ultimo_acesso`, então uma tentativa recusada mais cedo não impede a entrada de verdade depois.
 6. Se autorizado: debita **1 acesso** e grava em `acessos` com `pessoas` = o valor informado pelo operador, limitado a `1..pessoas_por_acesso` da assinatura; sem informação, assume o teto.
 7. Retorna o resultado ao painel com quantas pessoas o acesso cobre, o nome do plano e o **desconto da lanchonete**. E-mail de confirmação é enviado de forma assíncrona — falha de e-mail nunca bloqueia a entrada.
 
@@ -188,6 +190,11 @@ O reset é verificado sob demanda: sempre que uma assinatura é lida (validaçã
 
 Complemento opcional, só para disparar os e-mails de reset e vencimento: **Railway Cron Job** (serviço nativo, não cron em processo).
 
+### 5.4 Ciclo de vida da assinatura
+O Mercado Pago é a fonte da verdade sobre até quando o cliente está pago. A cada evento o backend busca o preapproval e grava `status` e `data_vencimento` (vinda do `next_payment_date`). Estados: `authorized`→`ativa`, `cancelled`→`cancelada`, `paused`→`pausada`, `pending`→`pendente`; desconhecido vira `pendente`, que bloqueia.
+
+Cancelamento mantém o acesso até o fim do período pago. Inadimplência bloqueia quando o MP pausa a assinatura. Estorno e chargeback encerram o acesso na hora, com o motivo gravado. Detalhes em `docs/superpowers/specs/2026-09-15-ciclo-de-vida-assinatura-design.md`.
+
 ---
 
 ## 6. Funcionalidades
@@ -199,25 +206,37 @@ Quatro cards, badge "Mais Popular" no plano Lover, preço com sufixo "/mês", co
 QR Code de no mínimo 200×200 px com quiet zone; código numérico alternativo; nome do titular; plano; número da carteirinha; acessos disponíveis; pessoas por acesso; data do próximo reset; data de validade; logo do cinema; instruções de uso; aviso destacado quando restar 1 acesso ou menos; nota de que acessos não acumulam.
 
 ### Painel Administrativo
-- **Autenticação obrigatória** (Firebase Auth, e-mail/senha, contas criadas manualmente). Todo acesso registra o `operador`.
+- **Autenticação obrigatória** ✅ (Firebase Auth, e-mail/senha, contas criadas manualmente). O painel envia o ID token em `Authorization: Bearer`; o backend valida com o Admin SDK e grava o e-mail **verificado** como `operador` em cada acesso.
+  - **Existir conta no Firebase não basta.** A chave web é pública por natureza (vai no JavaScript do painel), então um auto-cadastro criaria conta válida. O middleware exige a marcação `operador` no token, concedida por `npm run operador -- email@dominio.com` (e revogada com `--remover`, listada com `--listar`). A garantia vive no código, com teste, em vez de depender de uma opção de console que ninguém revisa.
+  - A revogação vale no próximo login: o token em uso expira em até 1 hora. Para corte imediato, revogue as sessões no console do Firebase.
 - Leitura de QR pela câmera (`html5-qrcode`) e campo de digitação com foco automático como fallback.
 - Resultado em verde (autorizado) ou vermelho (bloqueado) com mensagem descritiva e número de pessoas cobertas.
 - Tabela dos últimos 10 acessos com atualização em tempo real.
 - **Consulta de carteirinha pelo número** (ex.: `CDI-2026-0042`): mostra info básica (titular, e-mail, plano, status, saldo, validade, próximo reset, carteirinha ativa/inativa) e a **frequência de uso** (total, autorizados, bloqueados, primeiro/último acesso e os últimos acessos). Busca por nome/e-mail (requer índices) fica para depois.
 - **Visão geral (dashboard)**: assinantes ativos (total e por plano), receita mensal estimada, carteirinhas com saldo baixo, entradas hoje/semana/mês, distribuição de entradas por dia da semana, e a **lista de todas as carteirinhas** com filtro rápido. Carregada sob demanda.
 - Registro manual de acesso quando o QR falhar (`manual = true`).
-- Histórico com filtros por data e plano; exportação CSV; gráfico de frequência por plano.
+- **Histórico** ✅ com filtros por período, plano e situação (autorizado/bloqueado), e **exportação CSV** ✅ com separador `;` e BOM UTF-8 — sem isso o Excel em português joga tudo numa coluna e quebra os acentos. O filtro por plano cruza com `assinaturas` em memória, porque o acesso não guarda o plano. Gráfico de frequência por plano fica para depois.
 - Alertas: assinatura vencida, sem acessos, QR já usado hoje, carteirinha inexistente.
 
 ### E-mails automáticos
 | E-mail | Gatilho | Conteúdo |
 |---|---|---|
-| Confirmação de assinatura | pagamento aprovado | dados do plano, PDF anexado, instruções, link de saldo |
-| Confirmação de acesso | cada entrada autorizada | data/hora, saldo restante, próximo reset, alerta se acabando |
-| Aviso de vencimento | 7 dias antes | data, link para renovar |
-| Reset mensal | dia 1º | novo saldo, data do próximo reset |
+| Confirmação de assinatura ✅ | pagamento aprovado | dados do plano, PDF anexado, instruções, link de saldo |
+| Confirmação de acesso ✅ | cada entrada autorizada | data/hora, saldo restante, próximo reset, alerta se acabando |
+| Assinatura suspensa ✅ | status muda para `pausada` | cobrança não aprovada, acesso suspenso, como reativar |
+| Cancelamento confirmado ✅ | status muda para `cancelada` | até que dia a carteirinha ainda funciona |
+| Ingressos esgotados ✅ | entrada autorizada que zera o saldo | data do próximo reset, plano |
+| Assinatura renovada ✅ | cobrança aprovada da 2ª em diante | ingressos do novo mês, próxima renovação |
+| Assinatura reativada ✅ | status volta de `pausada` para `ativa` | pagamento regularizado, ingressos de volta |
+| Aviso de vencimento ⏳ | 7 dias antes | data, link para renovar |
 
 Todos: template HTML responsivo, personalizado, branding do cinema, link de descadastro (LGPD).
+
+Os avisos de ciclo de vida disparam por **mudança de estado**, nunca por estado: o webhook regrava o mesmo status a cada notificação repetida do Mercado Pago, e disparar por estado encheria a caixa do cliente.
+
+**O e-mail de renovação é disparado pelo pagamento, não pelo reset de saldo.** O reset é lazy (§5.3): ele só acontece quando o cliente aparece na portaria, então um e-mail preso a ele chegaria com o cliente já no portão. A cobrança aprovada chega por webhook no dia certo, que é quando o aviso serve para alguma coisa. Isso também dispensa agendamento — só o aviso de vencimento (⏳) ainda depende do Railway Cron (§7).
+
+A distinção entre primeira cobrança e renovação usa `email_confirmacao_enviado`: na primeira quem avisa é a confirmação de assinatura, com o PDF anexado.
 
 ---
 
@@ -255,8 +274,8 @@ Todos: template HTML responsivo, personalizado, branding do cinema, link de desc
 | `GET` | `/api/assinaturas/:id/saldo` | consulta de saldo pelo cliente | token do link |
 | `POST` | `/api/acessos/validar` | valida e debita acesso | operador |
 | `POST` | `/api/acessos/manual` | registro sem QR | operador |
-| `GET` | `/api/acessos` | histórico com filtros | operador |
-| `GET` | `/api/acessos/export` | CSV | operador |
+| `GET` | `/api/acessos` | histórico com filtros (`?inicio=&fim=&plano=&status=`); sem período, últimos 7 dias | operador |
+| `GET` | `/api/acessos/export` | CSV dos mesmos filtros (`;` + BOM, para o Excel pt-BR) | operador |
 | `GET` | `/api/clientes/buscar` | consulta por número de carteirinha (`?carteirinha=`) → info básica + frequência; nome/e-mail depois | operador |
 | `GET` | `/api/painel/dashboard` | visão geral: resumo (ativos, por plano, receita, entradas, saldo baixo) + lista de carteirinhas | operador |
 | `GET` | `/health` | healthcheck do Railway | pública |
@@ -333,7 +352,7 @@ O domínio remetente **não está verificado no Brevo** durante os testes — de
 - Nunca colar chaves privadas em chats, issues ou commits. Se acontecer, revogar imediatamente no console de origem.
 - Rotacionar credenciais ao passar de sandbox para produção.
 - `qr_code` como UUID v4 — nunca sequencial ou previsível.
-- Painel sempre autenticado; nenhum endpoint de débito exposto sem auth.
+- Painel sempre autenticado; nenhum endpoint de débito exposto sem auth. Rotas de operador respondem **401 antes de qualquer processamento** — nem a existência do recurso é revelada.
 - LGPD: consentimento explícito para e-mails, link de descadastro, rotina de exclusão de dados sob solicitação.
 - URLs de PDF no Storage com expiração, não públicas permanentemente.
 - Regras do Firestore e do Storage restritivas: o acesso é sempre pelo Admin SDK no backend, nunca direto do cliente.
@@ -350,7 +369,7 @@ FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, FIREBASE_STORA
 MERCADO_PAGO_ACCESS_TOKEN, MERCADO_PAGO_PUBLIC_KEY, MERCADO_PAGO_WEBHOOK_SECRET
 BREVO_API_KEY, EMAIL_FROM, EMAIL_FROM_NAME
 PUBLIC_BASE_URL, WEBHOOK_URL
-ADMIN_ALLOWED_EMAILS
+FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN
 SENTRY_DSN, LOG_LEVEL
 ```
 
@@ -373,7 +392,7 @@ SENTRY_DSN, LOG_LEVEL
 1. ~~Quantas pessoas por acesso em cada plano~~ — **resolvido:** `1` em member/fan/lover, `4` no drive (por veículo).
 2. ~~Preapproval habilitado na conta do Mercado Pago~~ — **resolvido:** checkout funcionando no fluxo por plano.
 3. ~~Preços finais~~ — **resolvido:** R$ 19,90 / 44,90 / 64,90 / 99,90.
-4. **Cancelamento:** o cliente perde o acesso na hora ou ao fim do período pago? O webhook hoje ignora tudo que não é `authorized` — assinatura cancelada e pagamento recusado ainda não desativam a carteirinha.
+4. ~~Cancelamento: o cliente perde o acesso na hora ou ao fim do período pago?~~ — **resolvido:** mantém o acesso até o fim do período pago; estorno e chargeback encerram na hora.
 5. **Carteirinha compartilhável?** Se o QR pode ser repassado, considerar exigir conferência de nome na entrada.
 6. **Benefício de aniversário (FAN e LOVER):** qual é o benefício, e como capturar a data de nascimento — o Mercado Pago não devolve esse dado e `clientes` ainda não tem o campo. Hoje o benefício só aparece listado na carteirinha e no e-mail, sem automação.
 7. **Criar os quatro planos no painel do Mercado Pago** e preencher `MERCADO_PAGO_PLAN_MEMBER/FAN/LOVER/DRIVE` no `.env`. As assinaturas de teste antigas ficaram com `plano` inválido e devem ser apagadas do Firestore.

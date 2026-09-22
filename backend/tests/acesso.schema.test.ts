@@ -13,6 +13,16 @@ describe('validarAcessoSchema', () => {
     expect(r.success && r.data.pessoas).toBe(3);
   });
 
+  it('aceita a liberação da segunda entrada do dia pelo operador', () => {
+    const r = validarAcessoSchema.safeParse({ codigo: 'CDI-123', permitir_duplicado: true });
+    expect(r.success && r.data.permitir_duplicado).toBe(true);
+  });
+
+  it('não libera duplicidade quando o campo não vem', () => {
+    const r = validarAcessoSchema.safeParse({ codigo: 'CDI-123' });
+    expect(r.success && r.data.permitir_duplicado).toBeUndefined();
+  });
+
   it.each([['zero', 0], ['negativo', -1], ['fracionário', 2.5], ['texto', 'duas']])(
     'rejeita pessoas %s',
     (_caso, pessoas) => {

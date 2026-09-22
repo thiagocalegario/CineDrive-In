@@ -44,15 +44,11 @@ const envSchema = z.object({
   WEBHOOK_URL: z.string().url(),
 
   // --- Painel ---
-  ADMIN_ALLOWED_EMAILS: z
-    .string()
-    .min(1)
-    .transform((v) =>
-      v
-        .split(',')
-        .map((e) => e.trim().toLowerCase())
-        .filter(Boolean),
-    ),
+  // Configuração web do Firebase, entregue ao painel por GET /api/painel/config.
+  // São valores públicos por natureza (vão no JavaScript do navegador) — quem
+  // autoriza é a marcação `operador` no token, validada no backend.
+  FIREBASE_API_KEY: z.string().min(1),
+  FIREBASE_AUTH_DOMAIN: z.string().min(1),
 
   // --- Observabilidade (opcional) ---
   SENTRY_DSN: z.string().url().optional(),

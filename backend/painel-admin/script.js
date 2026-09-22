@@ -1,26 +1,36 @@
 'use strict';
 
-const CHAVE_OPERADOR = 'cdi_operador';
-
 const $ = (id) => document.getElementById(id);
 
-function getOperador() {
-  return localStorage.getItem(CHAVE_OPERADOR) || '';
-}
-function setOperador(email) {
-  localStorage.setItem(CHAVE_OPERADOR, email);
-}
+// Quem é o operador vem do token verificado pelo Firebase, não de um campo
+// que o próprio cliente preenche — é essa identidade que fica na auditoria.
+let operadorAtual = '';
 
 function mostrarApp() {
   $('setup').hidden = true;
   $('app').hidden = false;
-  $('op-email').textContent = getOperador();
+  $('op-email').textContent = operadorAtual;
   $('codigo').focus();
 }
 function mostrarSetup() {
   $('app').hidden = true;
   $('setup').hidden = false;
   $('setup-email').focus();
+}
+
+function mostrarErroLogin(texto) {
+  const el = $('setup-erro');
+  el.textContent = texto || '';
+  el.hidden = !texto;
+}
+
+// Sessão expirada ou revogada no meio do plantão: volta ao login em vez de
+// deixar o operador clicando em algo que já não funciona.
+async function tratarNaoAutorizado(resp) {
+  if (resp.status !== 401 && resp.status !== 403) return false;
+  await auth.sair();
+  mostrarErroLogin('Sua sessão expirou. Entre de novo.');
+  return true;
 }
 
 function escaparHtml(s) {
@@ -53,9 +63,14 @@ function renderResultado(data) {
     html += `<div class="alerta-desconto">🍿 ${escaparHtml(data.desconto_texto)}</div>`;
   }
 
-  if (data.duplicado_hoje) {
+  // Duplicidade bloqueia, mas o operador pode liberar a reentrada legítima
+  // (o cliente saiu e voltou) ou consertar um escaneamento duplicado.
+  if (data.duplicado_hoje && !data.autorizado) {
     html +=
-      '<div class="alerta-dup">⚠ Já houve um acesso hoje com esta carteirinha. Confira antes de liberar.</div>';
+      '<div class="alerta-dup">⚠ Esta carteirinha já entrou hoje.' +
+      `<button type="button" class="btn btn-liberar" data-codigo="${escaparHtml(ultimoCodigo)}">Liberar assim mesmo</button></div>`;
+  } else if (data.duplicado_hoje) {
+    html += '<div class="alerta-dup">⚠ Segunda entrada do dia, liberada pelo operador.</div>';
   }
 
   const meta = [];
@@ -65,13 +80,26 @@ function renderResultado(data) {
   if (meta.length) html += `<p class="meta">${meta.join(' &middot; ')}</p>`;
 
   el.innerHTML = html;
+
+  const btnLiberar = el.querySelector('.btn-liberar');
+  if (btnLiberar) {
+    btnLiberar.addEventListener('click', () => {
+      btnLiberar.disabled = true; // evita duplo clique debitar dois acessos
+      validarCodigo(btnLiberar.dataset.codigo, true);
+    });
+  }
+
   el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
+// Guardado para o botão de liberar duplicidade repetir a mesma validação.
+let ultimoCodigo = '';
+
 // Exposta globalmente para o leitor de QR (qr-scanner.js) também chamar.
-async function validarCodigo(codigo) {
+async function validarCodigo(codigo, permitirDuplicado = false) {
   codigo = (codigo || '').trim();
   if (!codigo) return;
+  ultimoCodigo = codigo;
 
   // Contagem informada pelo operador (planos por veículo). Vazio = teto do plano.
   const campoPessoas = $('pessoas');
@@ -81,12 +109,14 @@ async function validarCodigo(codigo) {
   try {
     const resp = await fetch('/api/acessos/validar', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-operator-email': getOperador(),
-      },
-      body: JSON.stringify({ codigo, ...(pessoas != null ? { pessoas } : {}) }),
+      headers: await auth.cabecalhos({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        codigo,
+        ...(pessoas != null ? { pessoas } : {}),
+        ...(permitirDuplicado ? { permitir_duplicado: true } : {}),
+      }),
     });
+    if (await tratarNaoAutorizado(resp)) return;
     const data = await resp.json();
     renderResultado(data);
     // Zera para o próximo carro não herdar a contagem deste.
@@ -136,6 +166,7 @@ function renderConsulta(d) {
     <h3>${escaparHtml(d.titular || '—')} <span style="font-weight:400;font-size:13px;color:var(--suave)">${escaparHtml(d.numero_carteirinha || '')}</span></h3>
     ${linha('E-mail', escaparHtml(d.email || '—'))}
     ${linha('Plano', escaparHtml(d.plano || '—') + (d.status_assinatura ? ` (${escaparHtml(d.status_assinatura)})` : ''))}
+    ${d.motivo_cancelamento ? linha('Motivo do cancelamento', escaparHtml(d.motivo_cancelamento)) : ''}
     ${linha('Acessos disponíveis', (d.acessos_disponiveis ?? '—') + (d.pessoas_por_acesso ? ` · ${d.pessoas_por_acesso} pessoa(s)/acesso` : ''))}
     ${linha('Validade', fmtData(d.data_vencimento))}
     ${linha('Próximo reset', fmtData(d.data_proximo_reset))}
@@ -159,8 +190,9 @@ async function consultarCarteirinha(numero) {
   if (!numero) return;
   try {
     const resp = await fetch('/api/clientes/buscar?carteirinha=' + encodeURIComponent(numero), {
-      headers: { 'x-operator-email': getOperador() },
+      headers: await auth.cabecalhos(),
     });
+    if (await tratarNaoAutorizado(resp)) return;
     renderConsulta(await resp.json());
   } catch (err) {
     renderConsulta({ encontrada: false });
@@ -233,7 +265,8 @@ async function carregarDashboard() {
   btn.textContent = 'Carregando...';
   btn.disabled = true;
   try {
-    const resp = await fetch('/api/painel/dashboard', { headers: { 'x-operator-email': getOperador() } });
+    const resp = await fetch('/api/painel/dashboard', { headers: await auth.cabecalhos() });
+    if (await tratarNaoAutorizado(resp)) return;
     renderDashboard(await resp.json());
   } catch (err) {
     const el = $('dash-conteudo');
@@ -247,21 +280,35 @@ async function carregarDashboard() {
 
 // --- Eventos ---
 document.addEventListener('DOMContentLoaded', () => {
-  if (getOperador()) mostrarApp();
-  else mostrarSetup();
+  // O Firebase decide quem está logado; a tela só reage.
+  auth
+    .iniciar((email) => {
+      operadorAtual = email || '';
+      if (email) mostrarApp();
+      else mostrarSetup();
+    })
+    .catch(() => {
+      mostrarSetup();
+      mostrarErroLogin('Painel indisponível. Recarregue a página.');
+    });
 
-  $('setup-form').addEventListener('submit', (e) => {
+  $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const email = $('setup-email').value.trim();
-    if (email) {
-      setOperador(email);
-      mostrarApp();
+    const botao = e.target.querySelector('button[type="submit"]');
+    botao.disabled = true;
+    mostrarErroLogin('');
+    try {
+      await auth.entrar($('setup-email').value.trim(), $('setup-senha').value);
+      $('setup-senha').value = '';
+    } catch (err) {
+      mostrarErroLogin(auth.mensagemDeErro(err && err.code));
+    } finally {
+      botao.disabled = false;
     }
   });
 
-  $('trocar').addEventListener('click', () => {
-    localStorage.removeItem(CHAVE_OPERADOR);
-    mostrarSetup();
+  $('trocar').addEventListener('click', async () => {
+    await auth.sair();
   });
 
   $('manual-form').addEventListener('submit', async (e) => {
@@ -278,4 +325,100 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   $('dash-atualizar').addEventListener('click', carregarDashboard);
+
+  $('hist-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await carregarHistorico();
+  });
+  $('hist-csv').addEventListener('click', baixarCsv);
 });
+
+// --- Histórico de acessos ---
+function filtrosHistorico() {
+  const p = new URLSearchParams();
+  const campos = { inicio: 'hist-inicio', fim: 'hist-fim', plano: 'hist-plano', status: 'hist-status' };
+  for (const [chave, id] of Object.entries(campos)) {
+    const v = $(id).value;
+    if (v) p.set(chave, v);
+  }
+  return p;
+}
+
+function renderHistorico(d) {
+  const el = $('hist-conteudo');
+  el.hidden = false;
+
+  if (!d.acessos || !d.acessos.length) {
+    el.innerHTML = '<p class="vazio">Nenhum acesso no período.</p>';
+    return;
+  }
+
+  const linhas = d.acessos
+    .map((a) => {
+      const marcas = [];
+      if (a.duplicado_hoje) marcas.push('2ª do dia');
+      if (a.manual) marcas.push('manual');
+      return `<tr>
+        <td>${fmtDataHora(a.data_hora)}</td>
+        <td>${escaparHtml(a.titular)}<br><small>${escaparHtml(a.numero_carteirinha)}</small></td>
+        <td>${escaparHtml(a.plano)}</td>
+        <td class="num">${a.pessoas}</td>
+        <td><span class="${a.status === 'autorizado' ? 'tag-ok' : 'tag-bloq'}">${escaparHtml(a.status)}</span>
+          ${a.motivo_bloqueio ? `<br><small>${escaparHtml(a.motivo_bloqueio)}</small>` : ''}
+          ${marcas.length ? `<br><small>${escaparHtml(marcas.join(' · '))}</small>` : ''}</td>
+        <td><small>${escaparHtml(a.operador)}</small></td>
+      </tr>`;
+    })
+    .join('');
+
+  el.innerHTML = `
+    <p class="hist-resumo">${d.total} acesso(s) de ${fmtData(d.periodo.inicio)} a ${fmtData(d.periodo.fim)}</p>
+    <div class="tabela-rolagem">
+      <table class="tabela">
+        <thead><tr><th>Quando</th><th>Quem</th><th>Plano</th><th>Pess.</th><th>Situação</th><th>Operador</th></tr></thead>
+        <tbody>${linhas}</tbody>
+      </table>
+    </div>`;
+}
+
+async function carregarHistorico() {
+  const el = $('hist-conteudo');
+  el.hidden = false;
+  el.innerHTML = '<p class="vazio">Carregando…</p>';
+  try {
+    const resp = await fetch('/api/acessos?' + filtrosHistorico(), { headers: await auth.cabecalhos() });
+    if (await tratarNaoAutorizado(resp)) return;
+    if (!resp.ok) {
+      el.innerHTML = '<p class="vazio">Não foi possível buscar. Confira as datas.</p>';
+      return;
+    }
+    renderHistorico(await resp.json());
+  } catch (err) {
+    el.innerHTML = '<p class="vazio">Falha de conexão.</p>';
+  }
+}
+
+// O token vai no cabeçalho, então um link comum não serve: o arquivo é
+// buscado com fetch e o download dispara a partir do blob.
+async function baixarCsv() {
+  const botao = $('hist-csv');
+  botao.disabled = true;
+  try {
+    const resp = await fetch('/api/acessos/export?' + filtrosHistorico(), {
+      headers: await auth.cabecalhos(),
+    });
+    if (await tratarNaoAutorizado(resp)) return;
+    if (!resp.ok) return;
+
+    const nome =
+      (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'acessos.csv';
+    const url = URL.createObjectURL(await resp.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nome;
+    a.click();
+    URL.revokeObjectURL(url);
+  } finally {
+    botao.disabled = false;
+  }
+}

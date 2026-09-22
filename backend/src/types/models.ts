@@ -2,13 +2,15 @@
 // `clientes` é a fonte da verdade; as demais coleções referenciam por id.
 
 export type PlanoId = 'member' | 'fan' | 'lover' | 'drive';
-export type AssinaturaStatus = 'ativa' | 'cancelada' | 'vencida' | 'pendente';
+export type AssinaturaStatus = 'ativa' | 'cancelada' | 'vencida' | 'pausada' | 'pendente';
 export type AcessoStatus = 'autorizado' | 'bloqueado';
 export type WebhookResultado = 'sucesso' | 'erro' | 'ignorado';
 
 // No domínio usamos Date; a conversão de/para Firestore Timestamp acontece
 // na camada de serviços quando o Firestore for integrado.
 export type Timestamp = Date;
+
+export type MotivoCancelamento = 'estorno' | 'chargeback' | 'cliente';
 
 export interface Plano {
   id: PlanoId;
@@ -53,6 +55,8 @@ export interface Assinatura {
   /** Usado pelo reset lazy (§5.3). */
   data_proximo_reset: Timestamp;
   status: AssinaturaStatus;
+  /** Por que a assinatura foi cancelada — auditoria e regra de acesso (estorno bloqueia). */
+  motivo_cancelamento?: MotivoCancelamento;
   preapproval_id: string;
   /** Trava para o e-mail de confirmação ser enviado uma única vez (§6). */
   email_confirmacao_enviado?: boolean;
@@ -90,8 +94,10 @@ export interface Acesso {
   acessos_restantes_apos: number;
   status: AcessoStatus;
   motivo_bloqueio?: string;
-  /** Alerta, não bloqueio (§5.2). */
+  /** Segunda entrada no mesmo dia — bloqueia, salvo liberação do operador (§5.2). */
   duplicado_hoje: boolean;
+  /** E-mail do operador que liberou a segunda entrada do dia, quando houve. */
+  duplicado_liberado_por?: string;
   /** E-mail de quem validou, para auditoria. */
   operador: string;
   /** Registrado sem leitura de QR. */

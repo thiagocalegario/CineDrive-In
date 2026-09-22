@@ -68,4 +68,39 @@ describe('consultarCarteirinha', () => {
     expect(r.frequencia?.bloqueados).toBe(1);
     expect(r.frequencia?.ultimos).toHaveLength(2);
   });
+
+  it('mostra por que a assinatura foi cancelada', async () => {
+    vi.mocked(carteirinhasRepo.buscarPorNumero).mockResolvedValue({
+      id: 'cart-1',
+      id_assinatura: 'pa-1',
+      qr_code: 'q',
+      codigo_numerico: '12345678',
+      pdf_url: 'u',
+      numero_carteirinha: 'CDI-2026-0001',
+      data_geracao: new Date(),
+      ativa: true,
+    });
+    vi.mocked(assinaturasRepo.buscarPorId).mockResolvedValue({
+      id: 'pa-1',
+      plano: 'lover',
+      id_cliente: 'cli-1',
+      status: 'cancelada',
+      acessos_disponiveis: 3,
+      pessoas_por_acesso: 1,
+      data_vencimento: new Date('2026-10-14T00:00:00Z'),
+      data_proximo_reset: new Date('2026-10-14T00:00:00Z'),
+      motivo_cancelamento: 'estorno',
+    });
+    vi.mocked(clientesRepo.buscarPorId).mockResolvedValue({
+      id: 'cli-1',
+      nome: 'Fulano',
+      email: 'fulano@teste.com',
+    });
+    vi.mocked(acessosRepo.listarPorCarteirinha).mockResolvedValue([]);
+
+    const r = await consultarCarteirinha('CDI-2026-0001');
+
+    expect(r.status_assinatura).toBe('cancelada');
+    expect(r.motivo_cancelamento).toBe('estorno');
+  });
 });
