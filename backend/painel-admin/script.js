@@ -325,4 +325,100 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   $('dash-atualizar').addEventListener('click', carregarDashboard);
+
+  $('hist-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await carregarHistorico();
+  });
+  $('hist-csv').addEventListener('click', baixarCsv);
 });
+
+// --- Histórico de acessos ---
+function filtrosHistorico() {
+  const p = new URLSearchParams();
+  const campos = { inicio: 'hist-inicio', fim: 'hist-fim', plano: 'hist-plano', status: 'hist-status' };
+  for (const [chave, id] of Object.entries(campos)) {
+    const v = $(id).value;
+    if (v) p.set(chave, v);
+  }
+  return p;
+}
+
+function renderHistorico(d) {
+  const el = $('hist-conteudo');
+  el.hidden = false;
+
+  if (!d.acessos || !d.acessos.length) {
+    el.innerHTML = '<p class="vazio">Nenhum acesso no período.</p>';
+    return;
+  }
+
+  const linhas = d.acessos
+    .map((a) => {
+      const marcas = [];
+      if (a.duplicado_hoje) marcas.push('2ª do dia');
+      if (a.manual) marcas.push('manual');
+      return `<tr>
+        <td>${fmtDataHora(a.data_hora)}</td>
+        <td>${escaparHtml(a.titular)}<br><small>${escaparHtml(a.numero_carteirinha)}</small></td>
+        <td>${escaparHtml(a.plano)}</td>
+        <td class="num">${a.pessoas}</td>
+        <td><span class="${a.status === 'autorizado' ? 'tag-ok' : 'tag-bloq'}">${escaparHtml(a.status)}</span>
+          ${a.motivo_bloqueio ? `<br><small>${escaparHtml(a.motivo_bloqueio)}</small>` : ''}
+          ${marcas.length ? `<br><small>${escaparHtml(marcas.join(' · '))}</small>` : ''}</td>
+        <td><small>${escaparHtml(a.operador)}</small></td>
+      </tr>`;
+    })
+    .join('');
+
+  el.innerHTML = `
+    <p class="hist-resumo">${d.total} acesso(s) de ${fmtData(d.periodo.inicio)} a ${fmtData(d.periodo.fim)}</p>
+    <div class="tabela-rolagem">
+      <table class="tabela">
+        <thead><tr><th>Quando</th><th>Quem</th><th>Plano</th><th>Pess.</th><th>Situação</th><th>Operador</th></tr></thead>
+        <tbody>${linhas}</tbody>
+      </table>
+    </div>`;
+}
+
+async function carregarHistorico() {
+  const el = $('hist-conteudo');
+  el.hidden = false;
+  el.innerHTML = '<p class="vazio">Carregando…</p>';
+  try {
+    const resp = await fetch('/api/acessos?' + filtrosHistorico(), { headers: await auth.cabecalhos() });
+    if (await tratarNaoAutorizado(resp)) return;
+    if (!resp.ok) {
+      el.innerHTML = '<p class="vazio">Não foi possível buscar. Confira as datas.</p>';
+      return;
+    }
+    renderHistorico(await resp.json());
+  } catch (err) {
+    el.innerHTML = '<p class="vazio">Falha de conexão.</p>';
+  }
+}
+
+// O token vai no cabeçalho, então um link comum não serve: o arquivo é
+// buscado com fetch e o download dispara a partir do blob.
+async function baixarCsv() {
+  const botao = $('hist-csv');
+  botao.disabled = true;
+  try {
+    const resp = await fetch('/api/acessos/export?' + filtrosHistorico(), {
+      headers: await auth.cabecalhos(),
+    });
+    if (await tratarNaoAutorizado(resp)) return;
+    if (!resp.ok) return;
+
+    const nome =
+      (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'acessos.csv';
+    const url = URL.createObjectURL(await resp.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nome;
+    a.click();
+    URL.revokeObjectURL(url);
+  } finally {
+    botao.disabled = false;
+  }
+}

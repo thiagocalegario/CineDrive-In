@@ -215,7 +215,7 @@ QR Code de no mínimo 200×200 px com quiet zone; código numérico alternativo;
 - **Consulta de carteirinha pelo número** (ex.: `CDI-2026-0042`): mostra info básica (titular, e-mail, plano, status, saldo, validade, próximo reset, carteirinha ativa/inativa) e a **frequência de uso** (total, autorizados, bloqueados, primeiro/último acesso e os últimos acessos). Busca por nome/e-mail (requer índices) fica para depois.
 - **Visão geral (dashboard)**: assinantes ativos (total e por plano), receita mensal estimada, carteirinhas com saldo baixo, entradas hoje/semana/mês, distribuição de entradas por dia da semana, e a **lista de todas as carteirinhas** com filtro rápido. Carregada sob demanda.
 - Registro manual de acesso quando o QR falhar (`manual = true`).
-- Histórico com filtros por data e plano; exportação CSV; gráfico de frequência por plano.
+- **Histórico** ✅ com filtros por período, plano e situação (autorizado/bloqueado), e **exportação CSV** ✅ com separador `;` e BOM UTF-8 — sem isso o Excel em português joga tudo numa coluna e quebra os acentos. O filtro por plano cruza com `assinaturas` em memória, porque o acesso não guarda o plano. Gráfico de frequência por plano fica para depois.
 - Alertas: assinatura vencida, sem acessos, QR já usado hoje, carteirinha inexistente.
 
 ### E-mails automáticos
@@ -274,8 +274,8 @@ A distinção entre primeira cobrança e renovação usa `email_confirmacao_envi
 | `GET` | `/api/assinaturas/:id/saldo` | consulta de saldo pelo cliente | token do link |
 | `POST` | `/api/acessos/validar` | valida e debita acesso | operador |
 | `POST` | `/api/acessos/manual` | registro sem QR | operador |
-| `GET` | `/api/acessos` | histórico com filtros | operador |
-| `GET` | `/api/acessos/export` | CSV | operador |
+| `GET` | `/api/acessos` | histórico com filtros (`?inicio=&fim=&plano=&status=`); sem período, últimos 7 dias | operador |
+| `GET` | `/api/acessos/export` | CSV dos mesmos filtros (`;` + BOM, para o Excel pt-BR) | operador |
 | `GET` | `/api/clientes/buscar` | consulta por número de carteirinha (`?carteirinha=`) → info básica + frequência; nome/e-mail depois | operador |
 | `GET` | `/api/painel/dashboard` | visão geral: resumo (ativos, por plano, receita, entradas, saldo baixo) + lista de carteirinhas | operador |
 | `GET` | `/health` | healthcheck do Railway | pública |

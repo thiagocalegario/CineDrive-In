@@ -108,6 +108,47 @@
         </div>
         <div id="dash-conteudo" class="dash" hidden></div>
       </section>
+
+      <section class="cartao">
+        <div class="secao-cabecalho">
+          <h2 class="secao-titulo">Histórico de acessos</h2>
+        </div>
+        <form id="hist-form" class="filtros">
+          <label>
+            De
+            <input id="hist-inicio" type="date" />
+          </label>
+          <label>
+            Até
+            <input id="hist-fim" type="date" />
+          </label>
+          <label>
+            Plano
+            <select id="hist-plano">
+              <option value="">Todos</option>
+              <option value="member">Member</option>
+              <option value="fan">Fan</option>
+              <option value="lover">Lover</option>
+              <option value="drive">Drive</option>
+            </select>
+          </label>
+          <label>
+            Situação
+            <select id="hist-status">
+              <option value="">Todas</option>
+              <option value="autorizado">Autorizados</option>
+              <option value="bloqueado">Bloqueados</option>
+            </select>
+          </label>
+          <div class="filtros-acoes">
+            <button type="submit" class="btn btn-primario btn-pequeno">Buscar</button>
+            <button type="button" id="hist-csv" class="btn btn-secundario btn-pequeno">
+              Baixar CSV
+            </button>
+          </div>
+        </form>
+        <div id="hist-conteudo" class="hist" hidden></div>
+      </section>
     </main>
 
     <!-- Biblioteca de leitura de QR pela câmera -->

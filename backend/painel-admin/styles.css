@@ -444,3 +444,71 @@ input:focus {
   font-size: 12px;
   margin-top: 2px;
 }
+
+/* Histórico */
+.filtros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+.filtros label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--suave);
+  font-weight: 600;
+}
+.filtros input,
+.filtros select {
+  font-size: 14px;
+}
+.filtros-acoes {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.btn-secundario {
+  background: #fff;
+  color: var(--primaria);
+  border: 1px solid var(--primaria);
+}
+.hist {
+  margin-top: 14px;
+}
+.hist-resumo {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--suave);
+}
+/* A tabela rola dentro do próprio bloco: no celular do operador ela é mais
+   larga que a tela, e a página inteira rolar de lado atrapalha. */
+.tabela-rolagem {
+  overflow-x: auto;
+}
+.tabela {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.tabela th {
+  text-align: left;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--suave);
+  border-bottom: 1px solid #e3e8ec;
+  padding: 6px 8px;
+}
+.tabela td {
+  padding: 8px;
+  border-bottom: 1px solid #f0f3f5;
+  vertical-align: top;
+}
+.tabela td.num {
+  text-align: center;
+}
+.tabela small {
+  color: var(--suave);
+}

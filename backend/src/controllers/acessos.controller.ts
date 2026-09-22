@@ -2,7 +2,9 @@ import type { RequestHandler } from 'express';
 import { NotImplementedError, ValidationError } from '../errors/index.js';
 import { asyncHandler } from '../middleware/async-handler.js';
 import { validarAcessoSchema } from '../schemas/acesso.schema.js';
+import { historicoQuerySchema } from '../schemas/historico.schema.js';
 import * as acessosService from '../services/acessos.service.js';
+import * as historicoService from '../services/historico.service.js';
 
 export const validarAcesso = asyncHandler(async (req, res) => {
   const parsed = validarAcessoSchema.safeParse(req.body);
@@ -26,10 +28,23 @@ export const registrarManual: RequestHandler = () => {
   throw new NotImplementedError('POST /api/acessos/manual ainda não implementado');
 };
 
-export const listarAcessos: RequestHandler = () => {
-  throw new NotImplementedError('GET /api/acessos ainda não implementado');
-};
+function lerFiltros(query: unknown): ReturnType<typeof historicoQuerySchema.parse> {
+  const parsed = historicoQuerySchema.safeParse(query);
+  if (!parsed.success) {
+    throw new ValidationError('Filtros inválidos', parsed.error.flatten());
+  }
+  return parsed.data;
+}
 
-export const exportarAcessos: RequestHandler = () => {
-  throw new NotImplementedError('GET /api/acessos/export ainda não implementado');
-};
+export const listarAcessos = asyncHandler(async (req, res) => {
+  const resultado = await historicoService.consultarHistorico(lerFiltros(req.query));
+  res.status(200).json(resultado);
+});
+
+export const exportarAcessos = asyncHandler(async (req, res) => {
+  const { nomeArquivo, conteudo } = await historicoService.exportarHistoricoCsv(lerFiltros(req.query));
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivo}"`);
+  res.status(200).send(conteudo);
+});
