@@ -206,7 +206,9 @@ Quatro cards, badge "Mais Popular" no plano Lover, preço com sufixo "/mês", co
 QR Code de no mínimo 200×200 px com quiet zone; código numérico alternativo; nome do titular; plano; número da carteirinha; acessos disponíveis; pessoas por acesso; data do próximo reset; data de validade; logo do cinema; instruções de uso; aviso destacado quando restar 1 acesso ou menos; nota de que acessos não acumulam.
 
 ### Painel Administrativo
-- **Autenticação obrigatória** (Firebase Auth, e-mail/senha, contas criadas manualmente). Todo acesso registra o `operador`.
+- **Autenticação obrigatória** ✅ (Firebase Auth, e-mail/senha, contas criadas manualmente). O painel envia o ID token em `Authorization: Bearer`; o backend valida com o Admin SDK e grava o e-mail **verificado** como `operador` em cada acesso.
+  - **Existir conta no Firebase não basta.** A chave web é pública por natureza (vai no JavaScript do painel), então um auto-cadastro criaria conta válida. O middleware exige a marcação `operador` no token, concedida por `npm run operador -- email@dominio.com` (e revogada com `--remover`, listada com `--listar`). A garantia vive no código, com teste, em vez de depender de uma opção de console que ninguém revisa.
+  - A revogação vale no próximo login: o token em uso expira em até 1 hora. Para corte imediato, revogue as sessões no console do Firebase.
 - Leitura de QR pela câmera (`html5-qrcode`) e campo de digitação com foco automático como fallback.
 - Resultado em verde (autorizado) ou vermelho (bloqueado) com mensagem descritiva e número de pessoas cobertas.
 - Tabela dos últimos 10 acessos com atualização em tempo real.
@@ -350,7 +352,7 @@ O domínio remetente **não está verificado no Brevo** durante os testes — de
 - Nunca colar chaves privadas em chats, issues ou commits. Se acontecer, revogar imediatamente no console de origem.
 - Rotacionar credenciais ao passar de sandbox para produção.
 - `qr_code` como UUID v4 — nunca sequencial ou previsível.
-- Painel sempre autenticado; nenhum endpoint de débito exposto sem auth.
+- Painel sempre autenticado; nenhum endpoint de débito exposto sem auth. Rotas de operador respondem **401 antes de qualquer processamento** — nem a existência do recurso é revelada.
 - LGPD: consentimento explícito para e-mails, link de descadastro, rotina de exclusão de dados sob solicitação.
 - URLs de PDF no Storage com expiração, não públicas permanentemente.
 - Regras do Firestore e do Storage restritivas: o acesso é sempre pelo Admin SDK no backend, nunca direto do cliente.
@@ -367,7 +369,7 @@ FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, FIREBASE_STORA
 MERCADO_PAGO_ACCESS_TOKEN, MERCADO_PAGO_PUBLIC_KEY, MERCADO_PAGO_WEBHOOK_SECRET
 BREVO_API_KEY, EMAIL_FROM, EMAIL_FROM_NAME
 PUBLIC_BASE_URL, WEBHOOK_URL
-ADMIN_ALLOWED_EMAILS
+FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN
 SENTRY_DSN, LOG_LEVEL
 ```
 

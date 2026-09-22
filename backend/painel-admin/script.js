@@ -1,26 +1,36 @@
 'use strict';
 
-const CHAVE_OPERADOR = 'cdi_operador';
-
 const $ = (id) => document.getElementById(id);
 
-function getOperador() {
-  return localStorage.getItem(CHAVE_OPERADOR) || '';
-}
-function setOperador(email) {
-  localStorage.setItem(CHAVE_OPERADOR, email);
-}
+// Quem é o operador vem do token verificado pelo Firebase, não de um campo
+// que o próprio cliente preenche — é essa identidade que fica na auditoria.
+let operadorAtual = '';
 
 function mostrarApp() {
   $('setup').hidden = true;
   $('app').hidden = false;
-  $('op-email').textContent = getOperador();
+  $('op-email').textContent = operadorAtual;
   $('codigo').focus();
 }
 function mostrarSetup() {
   $('app').hidden = true;
   $('setup').hidden = false;
   $('setup-email').focus();
+}
+
+function mostrarErroLogin(texto) {
+  const el = $('setup-erro');
+  el.textContent = texto || '';
+  el.hidden = !texto;
+}
+
+// Sessão expirada ou revogada no meio do plantão: volta ao login em vez de
+// deixar o operador clicando em algo que já não funciona.
+async function tratarNaoAutorizado(resp) {
+  if (resp.status !== 401 && resp.status !== 403) return false;
+  await auth.sair();
+  mostrarErroLogin('Sua sessão expirou. Entre de novo.');
+  return true;
 }
 
 function escaparHtml(s) {
@@ -99,16 +109,14 @@ async function validarCodigo(codigo, permitirDuplicado = false) {
   try {
     const resp = await fetch('/api/acessos/validar', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-operator-email': getOperador(),
-      },
+      headers: await auth.cabecalhos({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         codigo,
         ...(pessoas != null ? { pessoas } : {}),
         ...(permitirDuplicado ? { permitir_duplicado: true } : {}),
       }),
     });
+    if (await tratarNaoAutorizado(resp)) return;
     const data = await resp.json();
     renderResultado(data);
     // Zera para o próximo carro não herdar a contagem deste.
@@ -182,8 +190,9 @@ async function consultarCarteirinha(numero) {
   if (!numero) return;
   try {
     const resp = await fetch('/api/clientes/buscar?carteirinha=' + encodeURIComponent(numero), {
-      headers: { 'x-operator-email': getOperador() },
+      headers: await auth.cabecalhos(),
     });
+    if (await tratarNaoAutorizado(resp)) return;
     renderConsulta(await resp.json());
   } catch (err) {
     renderConsulta({ encontrada: false });
@@ -256,7 +265,8 @@ async function carregarDashboard() {
   btn.textContent = 'Carregando...';
   btn.disabled = true;
   try {
-    const resp = await fetch('/api/painel/dashboard', { headers: { 'x-operator-email': getOperador() } });
+    const resp = await fetch('/api/painel/dashboard', { headers: await auth.cabecalhos() });
+    if (await tratarNaoAutorizado(resp)) return;
     renderDashboard(await resp.json());
   } catch (err) {
     const el = $('dash-conteudo');
@@ -270,21 +280,35 @@ async function carregarDashboard() {
 
 // --- Eventos ---
 document.addEventListener('DOMContentLoaded', () => {
-  if (getOperador()) mostrarApp();
-  else mostrarSetup();
+  // O Firebase decide quem está logado; a tela só reage.
+  auth
+    .iniciar((email) => {
+      operadorAtual = email || '';
+      if (email) mostrarApp();
+      else mostrarSetup();
+    })
+    .catch(() => {
+      mostrarSetup();
+      mostrarErroLogin('Painel indisponível. Recarregue a página.');
+    });
 
-  $('setup-form').addEventListener('submit', (e) => {
+  $('setup-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const email = $('setup-email').value.trim();
-    if (email) {
-      setOperador(email);
-      mostrarApp();
+    const botao = e.target.querySelector('button[type="submit"]');
+    botao.disabled = true;
+    mostrarErroLogin('');
+    try {
+      await auth.entrar($('setup-email').value.trim(), $('setup-senha').value);
+      $('setup-senha').value = '';
+    } catch (err) {
+      mostrarErroLogin(auth.mensagemDeErro(err && err.code));
+    } finally {
+      botao.disabled = false;
     }
   });
 
-  $('trocar').addEventListener('click', () => {
-    localStorage.removeItem(CHAVE_OPERADOR);
-    mostrarSetup();
+  $('trocar').addEventListener('click', async () => {
+    await auth.sair();
   });
 
   $('manual-form').addEventListener('submit', async (e) => {

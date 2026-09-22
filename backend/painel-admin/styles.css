@@ -206,6 +206,18 @@ input:focus {
 .resultado.bloqueado .selo {
   color: var(--vermelho);
 }
+.erro-login {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  background: #fdecea;
+  color: #a3261a;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.setup input + input {
+  margin-top: 10px;
+}
 .btn-liberar {
   display: block;
   margin-top: 10px;
