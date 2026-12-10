@@ -44,7 +44,11 @@ Planos definitivos do **Clube Cine Drive-In**, confirmados pela cliente.
 | `lover` | Lover | 3 | 1 | R$ 64,90 | 10% OFF | 36 |
 | `drive` | Drive | 2 | 4 | R$ 99,90 | 5% OFF | 24 |
 
-Benefícios não-quantitativos por plano (texto do anúncio, exibido na carteirinha e no e-mail): FAN e LOVER dão benefício no mês do aniversário; LOVER dá brindes exclusivos; todos incluem carteirinha digital.
+Benefícios não-quantitativos por plano (texto do anúncio, exibido na carteirinha e no e-mail), atualizados em 10/12/2026: todos dão pré-venda exclusiva de ingressos de eventos (24h), desconto no ingresso de eventos e maratonas, e carteirinha digital; FAN e LOVER dão benefício no mês do aniversário. O genérico "brindes exclusivos" do LOVER saiu.
+
+O **voucher do Balde Cine Drive-In** chegou a ser cogitado para LOVER e DRIVE e **ficou fora**: é brinde da operação, não do sistema. Não aparece nos benefícios nem nas artes aprovadas da carteirinha.
+
+Pré-venda e desconto em eventos **não são automatizados** — não há bilheteria de eventos no sistema, então são texto honrado na operação. O desconto de eventos **não tem percentual definido**; enquanto não tiver, não pode virar campo estruturado como o `desconto_lanchonete_pct`, e a bilheteria não tem o que conferir.
 
 ### Regras de negócio
 
@@ -55,6 +59,9 @@ Benefícios não-quantitativos por plano (texto do anúncio, exibido na carteiri
 - **Desconto na lanchonete** é um campo estruturado (`desconto_lanchonete_pct`), não texto: precisa aparecer na carteirinha e na tela de acesso autorizado, senão o caixa não tem como conferir.
 - **Acessos não acumulam.** O reset mensal substitui o saldo pelo valor original do plano; saldo não utilizado é perdido. Deve estar explícito na carteirinha e nos e-mails.
 - **Cobrança recorrente** via Mercado Pago Preapproval, não pagamento avulso.
+- **A taxa de serviço é configurada direto no Mercado Pago**, não no código. O `preapproval_plan` cobra um valor único por ciclo, então a taxa entra somada ao `transaction_amount` lá.
+  - **Consequência:** o valor cobrado passa a ser maior que o `preco_centavos` do plano no código. Hoje `email.service` anuncia o preço do código no e-mail de confirmação e `dashboard-agg` soma ele na receita — os dois passam a divergir da cobrança real. Enquanto a taxa não tiver um campo próprio, esses dois números são da mensalidade, não do que o cliente paga.
+  - **Cuidado com `npm run criar-planos`:** ele monta o payload a partir do `PLANOS` do código, sem a taxa. Rodar de novo recria os planos pelo valor sem taxa.
 
 ---
 

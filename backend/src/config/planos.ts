@@ -1,6 +1,17 @@
 import type { Plano, PlanoId } from '../types/models.js';
 import { env } from './env.js';
 
+// Benefícios que se repetem entre planos. Constantes para não divergirem por
+// digitação — eles são impressos na carteirinha e no e-mail do cliente.
+//
+// Nenhum dos dois é automatizado: não há bilheteria de eventos no sistema, e
+// o desconto de eventos ainda não tem percentual definido — por isso segue
+// como texto do anúncio, e não como campo estruturado igual ao da lanchonete.
+const PRE_VENDA_EVENTOS = 'Pré-venda exclusiva de ingressos de eventos (24h)';
+const DESCONTO_EVENTOS = 'Desconto no ingresso dos eventos e maratonas do Cine Drive-In';
+const ANIVERSARIO = 'Benefício especial no mês do aniversário';
+const CARTEIRINHA = 'Carteirinha digital';
+
 // Planos do Clube Cine Drive-In (§3). Mantidos como constante em código
 // (o §4 permite constante OU coleção).
 //
@@ -15,7 +26,12 @@ export const PLANOS: Record<PlanoId, Plano> = {
     pessoas_por_acesso: 1,
     preco_centavos: 1990,
     desconto_lanchonete_pct: 0,
-    beneficios: ['1 ingresso Clube por mês', 'Carteirinha digital'],
+    beneficios: [
+      '1 ingresso por mês (12 ingressos/ano)',
+      PRE_VENDA_EVENTOS,
+      DESCONTO_EVENTOS,
+      CARTEIRINHA,
+    ],
     ativo: true,
   },
   fan: {
@@ -26,10 +42,12 @@ export const PLANOS: Record<PlanoId, Plano> = {
     preco_centavos: 4490,
     desconto_lanchonete_pct: 5,
     beneficios: [
-      '2 ingressos Clube por mês',
+      '2 ingressos por mês (24 ingressos/ano)',
       '5% de desconto na lanchonete',
-      'Benefício especial no mês do aniversário',
-      'Carteirinha digital',
+      ANIVERSARIO,
+      PRE_VENDA_EVENTOS,
+      DESCONTO_EVENTOS,
+      CARTEIRINHA,
     ],
     ativo: true,
   },
@@ -41,11 +59,12 @@ export const PLANOS: Record<PlanoId, Plano> = {
     preco_centavos: 6490,
     desconto_lanchonete_pct: 10,
     beneficios: [
-      '3 ingressos Clube por mês',
+      '3 ingressos por mês (36 ingressos/ano)',
       '10% de desconto na lanchonete',
-      'Brindes exclusivos',
-      'Benefício especial no mês do aniversário',
-      'Carteirinha digital',
+      ANIVERSARIO,
+      PRE_VENDA_EVENTOS,
+      DESCONTO_EVENTOS,
+      CARTEIRINHA,
     ],
     ativo: true,
   },
@@ -57,9 +76,11 @@ export const PLANOS: Record<PlanoId, Plano> = {
     preco_centavos: 9990,
     desconto_lanchonete_pct: 5,
     beneficios: [
-      '2 entradas por mês para um veículo com até 4 pessoas',
+      '2 entradas por mês para um veículo com até 4 pessoas (24 entradas/ano)',
       '5% de desconto na lanchonete',
-      'Carteirinha digital',
+      PRE_VENDA_EVENTOS,
+      DESCONTO_EVENTOS,
+      CARTEIRINHA,
     ],
     ativo: true,
   },

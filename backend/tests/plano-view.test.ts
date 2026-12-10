@@ -17,8 +17,8 @@ describe('verPlano', () => {
   });
 
   it('entrega os benefícios do plano para carteirinha e e-mail', () => {
-    expect(verPlano('drive').beneficios).toContain(
-      '2 entradas por mês para um veículo com até 4 pessoas',
+    expect(verPlano('drive').beneficios.join(' | ')).toContain(
+      'veículo com até 4 pessoas',
     );
   });
 

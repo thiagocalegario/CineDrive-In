@@ -40,6 +40,42 @@ describe('configuração dos planos', () => {
     }
   });
 
+  // Os benefícios viram texto na carteirinha e no e-mail — são promessa escrita
+  // ao cliente. Por isso são conferidos por plano, e não só pelo tamanho da
+  // lista. Casamento por trecho: tolera ajuste de redação, pega benefício
+  // ausente ou colocado no plano errado.
+  const contem = (id: PlanoId, trecho: string): boolean =>
+    PLANOS[id].beneficios.some((b) => b.includes(trecho));
+
+  const TODOS = ['member', 'fan', 'lover', 'drive'] as PlanoId[];
+
+  it.each(TODOS)('%s dá pré-venda de eventos e desconto em eventos', (id) => {
+    expect(contem(id, 'Pré-venda exclusiva')).toBe(true);
+    expect(contem(id, 'eventos e maratonas')).toBe(true);
+  });
+
+  // O Balde saiu dos benefícios: é brinde da operação, não do sistema, e não
+  // aparece em nenhuma das artes aprovadas da carteirinha.
+  it('não anuncia o voucher do Balde em nenhum plano', () => {
+    for (const id of TODOS) expect(contem(id, 'Balde')).toBe(false);
+  });
+
+  it('dá o benefício de aniversário só no Fan e no Lover', () => {
+    expect(contem('fan', 'aniversário')).toBe(true);
+    expect(contem('lover', 'aniversário')).toBe(true);
+    expect(contem('member', 'aniversário')).toBe(false);
+    expect(contem('drive', 'aniversário')).toBe(false);
+  });
+
+  it('anuncia o desconto de lanchonete coerente com desconto_lanchonete_pct', () => {
+    // O percentual existe como campo estruturado para a portaria conferir (§3);
+    // o texto do anúncio não pode divergir dele.
+    for (const id of TODOS) {
+      const pct = PLANOS[id].desconto_lanchonete_pct;
+      expect(contem(id, `${pct}% de desconto na lanchonete`)).toBe(pct > 0);
+    }
+  });
+
   it('reconhece os ids novos e rejeita os antigos', () => {
     expect(isPlanoId('drive')).toBe(true);
     expect(isPlanoId('individual')).toBe(false);

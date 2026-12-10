@@ -33,7 +33,7 @@ describe('montarHtmlConfirmacao', () => {
 
   it('lista os benefícios do plano contratado', () => {
     const html = montarHtmlConfirmacao(params);
-    expect(html).toContain('2 ingressos Clube por mês');
+    expect(html).toContain('2 ingressos por mês');
     expect(html).toContain('5% de desconto na lanchonete');
   });
 });

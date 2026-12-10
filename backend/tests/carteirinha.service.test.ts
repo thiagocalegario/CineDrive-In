@@ -57,7 +57,9 @@ describe('carteirinha.service.gerar', () => {
     const dados = vi.mocked(gerarPdfCarteirinha).mock.calls[0]![0];
     expect(dados.plano).toBe('Fan');
     expect(dados.desconto_texto).toBe('5% OFF na lanchonete');
-    expect(dados.beneficios).toContain('2 ingressos Clube por mês');
+    // Trecho, não string inteira: o texto do anúncio muda a cada campanha,
+    // e o que este teste garante é que os benefícios do plano chegam ao PDF.
+    expect(dados.beneficios.join(' | ')).toContain('2 ingressos por mês');
   });
 
   it('não imprime desconto para plano sem benefício na lanchonete', async () => {
