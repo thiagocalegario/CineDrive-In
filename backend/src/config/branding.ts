@@ -23,3 +23,10 @@ export const LOGO_PATH = path.resolve(process.cwd(), 'assets', 'logo.png');
 // Mascote, usado como marca d'água ao fundo da carteirinha. Opcional: se o
 // arquivo não existir, o PDF sai sem ele.
 export const MASCOTE_PATH = path.resolve(process.cwd(), 'assets', 'mascote.png');
+
+// Arte de fundo da carteirinha, uma por plano (§6). Exportada do arquivo do
+// Illustrator entregue pelo design, já sem os marcadores de posição: todo o
+// conteúdo fixo do cartão vive nela, e o gerador só compõe os valores por cima.
+export function fundoCarteirinha(planoId: string): string {
+  return path.resolve(process.cwd(), 'assets', 'carteirinha', `${planoId}.jpg`);
+}

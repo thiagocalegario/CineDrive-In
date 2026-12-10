@@ -49,24 +49,22 @@ describe('carteirinha.service.gerar', () => {
     expect(repo.criar).toHaveBeenCalledOnce();
   });
 
-  // O caixa da lanchonete lê o desconto na carteirinha; sem isso o benefício
-  // do FAN/LOVER não existe na operação (§6).
-  it('imprime o nome do plano, o desconto da lanchonete e os benefícios', async () => {
+  // Desconto da lanchonete e benefícios agora vêm impressos na arte de fundo,
+  // não mais como parâmetro. Quem os seleciona é o `plano_id` — se ele não
+  // chegar certo, o cliente recebe o cartão de outro plano, com os benefícios
+  // e o desconto errados. Por isso é ele que este teste trava.
+  it('passa o id do plano, que escolhe a arte, e o nome que o cliente lê', async () => {
     await gerar(assinatura, cliente);
 
     const dados = vi.mocked(gerarPdfCarteirinha).mock.calls[0]![0];
+    expect(dados.plano_id).toBe('fan');
     expect(dados.plano).toBe('Fan');
-    expect(dados.desconto_texto).toBe('5% OFF na lanchonete');
-    // Trecho, não string inteira: o texto do anúncio muda a cada campanha,
-    // e o que este teste garante é que os benefícios do plano chegam ao PDF.
-    expect(dados.beneficios.join(' | ')).toContain('2 ingressos por mês');
   });
 
-  it('não imprime desconto para plano sem benefício na lanchonete', async () => {
+  it('usa a arte do plano da assinatura, não uma fixa', async () => {
     await gerar({ ...assinatura, plano: 'member' as const }, cliente);
 
-    const dados = vi.mocked(gerarPdfCarteirinha).mock.calls[0]![0];
-    expect(dados.desconto_texto).toBeNull();
+    expect(vi.mocked(gerarPdfCarteirinha).mock.calls[0]![0].plano_id).toBe('member');
   });
 
   it('é idempotente: não gera se já existir carteirinha para a assinatura', async () => {

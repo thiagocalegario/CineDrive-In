@@ -28,14 +28,13 @@ export async function gerar(
   const seq = await carteirinhasRepo.proximoNumeroSequencial(ano);
   const numero_carteirinha = formatarNumeroCarteirinha(ano, seq);
 
+  // Selo, cor, desconto e benefícios saíram daqui: agora vêm impressos na arte
+  // de fundo, que é escolhida pelo `plano_id`.
   const plano = verPlano(assinatura.plano);
   const pdf = await gerarPdfCarteirinha({
+    plano_id: assinatura.plano,
     nome: cliente.nome || 'Assinante',
     plano: plano.nome,
-    selo: plano.selo,
-    cor: plano.cor,
-    desconto_texto: plano.desconto_texto,
-    beneficios: plano.beneficios,
     numero_carteirinha,
     qr_code,
     codigo_numerico,

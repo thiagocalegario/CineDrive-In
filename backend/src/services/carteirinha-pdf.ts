@@ -1,18 +1,71 @@
 import fs from 'node:fs';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
-import { COR_TEXTO, COR_SUAVE, COR_ALERTA, LOGO_PATH, MASCOTE_PATH } from '../config/branding.js';
+import { fundoCarteirinha } from '../config/branding.js';
+
+// A carteirinha é composta SOBRE a arte final do design (1080x1920, 9:16).
+// Todo o conteúdo fixo — cabeçalho, logo, ilustração, nome do plano, rótulos,
+// selo do desconto, benefícios e rodapé — já vem embutido no fundo, na
+// tipografia original. O gerador desenha apenas os sete valores variáveis e o
+// QR Code, nas coordenadas extraídas do arquivo do Illustrator.
+
+const LARGURA = 1080;
+const ALTURA = 1920;
+
+// A arte grava a LINHA DE BASE do texto (convenção do PDF, origem embaixo); o
+// PDFKit posiciona pelo TOPO da linha, com origem em cima. Converter exige
+// espelhar o eixo e recuar a ascendente da fonte. 718/1000 é a ascendente da
+// Helvetica e da Helvetica-Bold — as duas únicas usadas aqui.
+const ASCENDENTE = 0.718;
+
+interface Ancora {
+  x: number;
+  /** Linha de base, medida a partir da borda inferior. */
+  y: number;
+  tamanho: number;
+}
+
+// Coordenadas do design, válidas para drive/fan/lover. O member é a mesma
+// composição deslocada (ver DESLOCAMENTO_X).
+const ANCORAS: Record<string, Ancora> = {
+  nome: { x: 115.6, y: 717.0, tamanho: 36.6 },
+  planoCdi: { x: 115.4, y: 679.0, tamanho: 24.7 },
+  codigo: { x: 115.4, y: 579.9, tamanho: 24.7 },
+  acessos: { x: 275.1, y: 579.9, tamanho: 24.7 },
+  pessoas: { x: 504.4, y: 579.9, tamanho: 24.7 },
+  // As datas são as únicas que dividem a linha com o rótulo impresso no fundo.
+  // O x é o fim do rótulo mais a largura de um espaço — medido em Helvetica
+  // 24,7pt: 'Próximo reset:' = 171,7pt e 'Validade:' = 108,3pt, espaço = 6,9pt.
+  // Encostar no fim do rótulo, sem o espaço, sai colado ('Validade:09/01').
+  reset: { x: 294.0, y: 500.5, tamanho: 24.7 },
+  validade: { x: 230.6, y: 470.8, tamanho: 24.7 },
+};
+
+// A arte do member nasceu com o bloco de texto 13,8 pt à esquerda das outras
+// três. Não é erro de medição: os rótulos impressos no fundo dele estão lá.
+// O QR não acompanha o deslocamento — fica no mesmo lugar nos quatro.
+const DESLOCAMENTO_X: Record<string, number> = { member: -13.8 };
+
+// Quadrado branco reservado ao QR na arte, igual nos quatro planos.
+const QR_CAIXA = { x: 673, y: 194, lado: 306, raio: 12 };
+
+// Cores do texto, extraídas da arte. O member é claro e usa tinta escura; os
+// outros três são escuros e usam branco.
+const CORES: Record<string, { nome: string; dados: string }> = {
+  member: { nome: '#000000', dados: '#575756' },
+  padrao: { nome: '#FFFFFF', dados: '#FFFFFF' },
+};
+
+function formatarData(d: Date): string {
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
 
 export interface DadosCarteirinhaPdf {
+  /** Id do plano: escolhe a arte de fundo e o alinhamento do bloco de texto. */
+  plano_id: string;
   nome: string;
+  /** Nome do plano como o cliente lê, na linha "Plano X | CDI-0000". */
   plano: string;
-  /** Nome do plano em caixa alta, exibido no selo colorido. */
-  selo: string;
-  /** Cor de destaque do plano (§6) — selo, rótulos e desconto. */
-  cor: string;
-  /** Desconto da lanchonete em destaque, ou `null` quando o plano não dá. */
-  desconto_texto: string | null;
-  beneficios: string[];
   numero_carteirinha: string;
   qr_code: string;
   codigo_numerico: string;
@@ -22,149 +75,88 @@ export interface DadosCarteirinhaPdf {
   data_validade: Date;
 }
 
-function formatarData(d: Date): string {
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-}
-
 // Gera o PDF da carteirinha (§6) e devolve o Buffer.
 export async function gerarPdfCarteirinha(dados: DadosCarteirinhaPdf): Promise<Buffer> {
-  // QR >= 200px com quiet zone (margin) — codifica o qr_code (UUID v4).
+  const fundo = fundoCarteirinha(dados.plano_id);
+  if (!fs.existsSync(fundo)) {
+    // Sem a arte não há carteirinha: compor num fundo branco entregaria ao
+    // cliente um cartão sem identidade e sem os benefícios, que moram nela.
+    // Quem chama trata como best-effort e registra a falha.
+    throw new Error(`arte da carteirinha não encontrada para o plano "${dados.plano_id}": ${fundo}`);
+  }
+
   const qrPng = await QRCode.toBuffer(dados.qr_code, {
-    width: 220,
+    // Gerado acima do tamanho de desenho para a borda do módulo não serrilhar.
+    width: 600,
+    // margin é em MÓDULOS: 2 é a quiet zone mínima da especificação do QR.
     margin: 2,
     errorCorrectionLevel: 'M',
   });
 
   return new Promise<Buffer>((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A6', margin: 22 });
+    const doc = new PDFDocument({ size: [LARGURA, ALTURA], margin: 0 });
     const chunks: Buffer[] = [];
     doc.on('data', (c: Buffer) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    const left = doc.page.margins.left;
-    const contentW = doc.page.width - left - doc.page.margins.right;
+    doc.image(fundo, 0, 0, { width: LARGURA, height: ALTURA });
 
-    // --- Mascote como marca d'água, ANTES de tudo, para ficar por baixo.
-    // Best-effort: sem o arquivo, o cartão sai igual, só sem a marca d'água.
-    try {
-      if (fs.existsSync(MASCOTE_PATH)) {
-        const largura = doc.page.width * 0.92;
-        doc.save().opacity(0.07);
-        doc.image(MASCOTE_PATH, (doc.page.width - largura) / 2, doc.page.height * 0.42, {
-          width: largura,
-        });
-        doc.restore();
-      }
-    } catch {
-      /* sem mascote */
-    }
-
-    // Faixa colorida do plano no topo — identifica o nível de longe.
-    doc.rect(0, 0, doc.page.width, 6).fill(dados.cor);
-
-    try {
-      if (fs.existsSync(LOGO_PATH)) {
-        doc.image(LOGO_PATH, left, 18, { width: 104 });
-      }
-    } catch {
-      /* sem logo */
-    }
-
-    // Selo do plano, alinhado à direita na altura do logo.
-    doc.font('Helvetica-Bold').fontSize(10);
-    const seloW = doc.widthOfString(dados.selo) + 18;
-    const seloX = left + contentW - seloW;
-    doc.roundedRect(seloX, 30, seloW, 20, 10).fill(dados.cor);
-    doc.fillColor('#FFFFFF').text(dados.selo, seloX, 36, { width: seloW, align: 'center' });
-
-    let y = 76;
-    doc.fillColor(dados.cor).font('Helvetica-Bold').fontSize(7.5);
-    doc.text('CARTEIRINHA DE ASSINATURA', left, y);
-    y += 14;
-
-    doc.fillColor(COR_TEXTO).font('Helvetica-Bold').fontSize(13).text(dados.nome, left, y, {
-      width: contentW,
-      ellipsis: true,
-      lineBreak: false,
-    });
-    y += 18;
+    // Branco sólido sob o QR: o fundo é JPEG, e artefato de compressão na área
+    // do código custa leitura na portaria. O raio acompanha o canto arredondado
+    // da arte, senão sobra um quadrado branco sobre o fundo colorido.
     doc
-      .fillColor(COR_SUAVE)
-      .font('Helvetica')
-      .fontSize(8)
-      .text(`Plano ${dados.plano}   |   ${dados.numero_carteirinha}`, left, y);
-    y += 18;
+      .roundedRect(QR_CAIXA.x, ALTURA - QR_CAIXA.y - QR_CAIXA.lado, QR_CAIXA.lado, QR_CAIXA.lado, QR_CAIXA.raio)
+      .fill('#FFFFFF');
+    doc.image(qrPng, QR_CAIXA.x, ALTURA - QR_CAIXA.y - QR_CAIXA.lado, {
+      width: QR_CAIXA.lado,
+      height: QR_CAIXA.lado,
+    });
 
-    // --- QR sobre fundo branco sólido: a marca d'água não pode passar por
-    // baixo, senão a câmera da portaria perde contraste e falha na leitura.
-    const qrSize = 116;
-    const folga = 4;
-    doc.rect(left - folga, y - folga, qrSize + folga * 2, qrSize + folga * 2).fill('#FFFFFF');
-    doc.image(qrPng, left, y, { width: qrSize });
+    const dx = DESLOCAMENTO_X[dados.plano_id] ?? 0;
+    const cor = CORES[dados.plano_id] ?? CORES['padrao']!;
 
-    const ix = left + qrSize + 14;
-    const linha = (rotulo: string, valor: string, dy: number): void => {
-      doc.fillColor(dados.cor).font('Helvetica-Bold').fontSize(7).text(rotulo, ix, y + dy);
-      doc.fillColor(COR_TEXTO).font('Helvetica').fontSize(9).text(valor, ix, y + dy + 9);
-    };
-    linha('CÓDIGO', dados.codigo_numerico, 0);
-    linha('ACESSOS/MÊS', String(dados.acessos_disponiveis), 26);
-    linha(
-      'PESSOAS/ACESSO',
-      dados.pessoas_por_acesso > 1 ? `até ${dados.pessoas_por_acesso}` : '1',
-      52,
-    );
-
-    y += qrSize + 10;
-
-    // A partir daqui a altura de cada bloco é medida, nunca chutada — texto
-    // que quebra em mais linhas empurra o resto em vez de sobrepor.
-    const escrever = (
-      texto: string,
-      opts: { fonte: string; tamanho: number; cor: string; espaco?: number },
-    ): void => {
-      doc.font(opts.fonte).fontSize(opts.tamanho).fillColor(opts.cor);
-      const altura = doc.heightOfString(texto, { width: contentW });
-      doc.text(texto, left, y, { width: contentW });
-      y += altura + (opts.espaco ?? 6);
+    const escrever = (ancora: Ancora, texto: string, negrito: boolean, tinta: string): void => {
+      doc
+        .font(negrito ? 'Helvetica-Bold' : 'Helvetica')
+        .fontSize(ancora.tamanho)
+        .fillColor(tinta)
+        .text(texto, ancora.x + dx, ALTURA - ancora.y - ASCENDENTE * ancora.tamanho, {
+          lineBreak: false,
+        });
     };
 
+    // O nome é o único campo sem largura garantida. Trunca por medição, não
+    // pelas opções do PDFKit: `lineBreak:false` com `ellipsis` não corta nessa
+    // versão, e o nome transborda por cima da linha do plano.
+    const larguraNome = LARGURA - 2 * (ANCORAS['nome']!.x + dx);
+    doc.font('Helvetica-Bold').fontSize(ANCORAS['nome']!.tamanho);
+    let nome = dados.nome;
+    if (doc.widthOfString(nome) > larguraNome) {
+      while (nome.length > 1 && doc.widthOfString(`${nome}…`) > larguraNome) {
+        nome = nome.slice(0, -1);
+      }
+      nome = `${nome.trimEnd()}…`;
+    }
+
+    escrever(ANCORAS['nome']!, nome, true, cor.nome);
+    // O design escreve o plano em caixa alta nesta linha ('Plano DRIVE | CDI-').
     escrever(
-      `Próximo reset: ${formatarData(dados.data_proximo_reset)}    |    Validade: ${formatarData(dados.data_validade)}`,
-      { fonte: 'Helvetica', tamanho: 7, cor: COR_SUAVE },
+      ANCORAS['planoCdi']!,
+      `Plano ${dados.plano.toUpperCase()} | ${dados.numero_carteirinha}`,
+      false,
+      cor.dados,
     );
-
-    if (dados.desconto_texto) {
-      escrever(dados.desconto_texto, {
-        fonte: 'Helvetica-Bold',
-        tamanho: 10,
-        cor: dados.cor,
-        espaco: 4,
-      });
-    }
-
-    if (dados.beneficios.length > 0) {
-      escrever(dados.beneficios.map((b) => `• ${b}`).join('\n'), {
-        fonte: 'Helvetica',
-        tamanho: 6.5,
-        cor: COR_SUAVE,
-      });
-    }
-
-    if (dados.acessos_disponiveis <= 1) {
-      escrever('Atenção: você tem 1 acesso ou menos neste mês.', {
-        fonte: 'Helvetica-Bold',
-        tamanho: 7.5,
-        cor: COR_ALERTA,
-      });
-    }
-
+    escrever(ANCORAS['codigo']!, dados.codigo_numerico, false, cor.dados);
+    escrever(ANCORAS['acessos']!, String(dados.acessos_disponiveis), false, cor.dados);
     escrever(
-      'Apresente este QR Code (ou o código numérico) na entrada do cinema. ' +
-        'Os acessos NÃO acumulam: o saldo é renovado a cada mês e o que não for usado é perdido.',
-      { fonte: 'Helvetica', tamanho: 6.5, cor: COR_SUAVE },
+      ANCORAS['pessoas']!,
+      dados.pessoas_por_acesso > 1 ? `ATÉ ${dados.pessoas_por_acesso}` : '1',
+      false,
+      cor.dados,
     );
+    escrever(ANCORAS['reset']!, formatarData(dados.data_proximo_reset), false, cor.dados);
+    escrever(ANCORAS['validade']!, formatarData(dados.data_validade), false, cor.dados);
 
     doc.end();
   });

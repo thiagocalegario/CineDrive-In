@@ -210,7 +210,17 @@ Cancelamento mantém o acesso até o fim do período pago. Inadimplência bloque
 Quatro cards, badge "Mais Popular" no plano Lover, preço com sufixo "/mês", comparação visual de benefícios, hover states, layout mobile-first e responsivo. Exibir quantas pessoas cada acesso cobre — o DRIVE é por veículo (até 4 pessoas), não por pessoa.
 
 ### Carteirinha Digital (PDF)
-QR Code de no mínimo 200×200 px com quiet zone; código numérico alternativo; nome do titular; plano; número da carteirinha; acessos disponíveis; pessoas por acesso; data do próximo reset; data de validade; logo do cinema; instruções de uso; aviso destacado quando restar 1 acesso ou menos; nota de que acessos não acumulam.
+Formato **1080×1920 (9:16, tela de celular)**, uma arte por plano, entregue pelo design e versionada em `backend/assets/carteirinha/<plano>.jpg`.
+
+**A carteirinha é composta SOBRE a arte, não desenhada do zero.** Todo o conteúdo fixo — cabeçalho, logo, ilustração, nome do plano, rótulos dos campos, selo do desconto, lista de benefícios e instruções de rodapé — já vem impresso no fundo, na tipografia original do design. O gerador desenha apenas os **sete valores variáveis** (nome, `Plano X | CDI-0000`, código numérico, acessos/mês, pessoas/acesso, próximo reset, validade) e o **QR Code**, em coordenadas extraídas do arquivo do Illustrator.
+
+- As artes saem do `.ai` do design com os marcadores de posição (`Assinante`, `Plano | CDI-`) removidos — senão ficariam por baixo do texto gerado.
+- **Fontes:** o design usa Proxima Nova (comercial, só embutida como subconjunto no `.ai`, sem acentos) e Arial. Como Arial e a Helvetica do PDFKit são metricamente compatíveis, os valores saem fiéis sem nenhum arquivo de fonte. O nome do titular, que no design é Proxima Nova, cai para Helvetica-Bold.
+- **A arte do `member` tem o bloco de texto 13,8 pt à esquerda** das outras três, e o `member` é o único de fundo claro (nome em preto, dados em `#575756`; os outros em branco). Ambos estão no gerador como constantes.
+- O QR é desenhado sobre um retângulo branco próprio, porque o fundo é JPEG e artefato de compressão na área do código custa leitura na portaria. A quiet zone vem do próprio `qrcode` (`margin: 2` módulos).
+- O **nome é truncado por medição**, com reticências: `lineBreak:false` + `ellipsis` do PDFKit 0.15 não corta, e o nome transbordava por cima da linha do plano.
+
+O **aviso de saldo baixo não vai na carteirinha** — só no e-mail de confirmação de acesso (`email.service`, alerta em `acessosRestantes <= 1`). O cartão é gerado uma vez e o saldo muda a cada entrada, então o aviso impresso envelhece; o e-mail chega no momento em que serve.
 
 ### Painel Administrativo
 - **Autenticação obrigatória** ✅ (Firebase Auth, e-mail/senha, contas criadas manualmente). O painel envia o ID token em `Authorization: Bearer`; o backend valida com o Admin SDK e grava o e-mail **verificado** como `operador` em cada acesso.
