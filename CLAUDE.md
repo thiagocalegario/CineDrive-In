@@ -59,9 +59,14 @@ Pré-venda e desconto em eventos **não são automatizados** — não há bilhet
 - **Desconto na lanchonete** é um campo estruturado (`desconto_lanchonete_pct`), não texto: precisa aparecer na carteirinha e na tela de acesso autorizado, senão o caixa não tem como conferir.
 - **Acessos não acumulam.** O reset mensal substitui o saldo pelo valor original do plano; saldo não utilizado é perdido. Deve estar explícito na carteirinha e nos e-mails.
 - **Cobrança recorrente** via Mercado Pago Preapproval, não pagamento avulso.
-- **A taxa de serviço é configurada direto no Mercado Pago**, não no código. O `preapproval_plan` cobra um valor único por ciclo, então a taxa entra somada ao `transaction_amount` lá.
-  - **Consequência:** o valor cobrado passa a ser maior que o `preco_centavos` do plano no código. Hoje `email.service` anuncia o preço do código no e-mail de confirmação e `dashboard-agg` soma ele na receita — os dois passam a divergir da cobrança real. Enquanto a taxa não tiver um campo próprio, esses dois números são da mensalidade, não do que o cliente paga.
-  - **Cuidado com `npm run criar-planos`:** ele monta o payload a partir do `PLANOS` do código, sem a taxa. Rodar de novo recria os planos pelo valor sem taxa.
+- **A taxa do Mercado Pago é repassada integralmente ao assinante**, calculada em `config/taxas.ts`.
+  - A taxa é cobrada **do cinema**: o MP desconta o percentual de cada cobrança antes de repassar. O repasse integral faz o assinante pagar o suficiente para o cinema receber a mensalidade cheia.
+  - **A conta é DIVIDIR por `(1 - taxa)`, nunca multiplicar por `(1 + taxa)`** — a taxa incide também sobre o valor aumentado. Somar 4,99% em R$ 19,90 cobra R$ 20,89 e deixa R$ 19,85: R$ 0,05 a menos em todo assinante, todo mês, e proporcional ao preço (R$ 0,24 por cobrança no Drive). Há teste travando os dois lados disso.
+  - **O MP não soma taxa nenhuma automaticamente.** O `auto_recurring` tem só `frequency`, `frequency_type`, `transaction_amount` e `currency_id` — não existe campo de taxa, adesão ou `application_fee` na API de assinaturas. O `transaction_amount` é o único valor cobrado por ciclo, então o repasse vai embutido nele e o sistema guarda as duas parcelas separadas para exibir a quebra.
+  - **`TAXA_MERCADO_PAGO_PCT` depende do contrato da conta** e do prazo de recebimento (≈3,99% em 30 dias, 4,49% em 14, 4,99% na hora). Hoje está em 4,99%, valor de tabela — **confirmar no painel da cliente antes da produção**.
+  - **Alterar a alíquota exige atualizar os quatro planos no MP**, que guardam o valor fechado e não a fórmula. Dá para fazer via `PUT /preapproval_plan/{id}` enviando só o `auto_recurring`, o que preserva `reason`, `back_url` e `status` e **mantém os IDs do `.env`** — não precisa recriar.
+  - O preço anunciado no site deve ser o **total** (o que o cliente paga); a quebra entra como detalhe, como no e-mail de confirmação.
+  - Com o repasse integral, `dashboard-agg` somar `preco_centavos` passa a estar **correto**: é exatamente o líquido que o cinema recebe.
 
 ---
 

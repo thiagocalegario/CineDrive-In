@@ -1,4 +1,5 @@
 import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { calcularPrecoComTaxa } from '../src/config/taxas.js';
 
 vi.mock('../src/config/brevo.js', () => ({ getBrevo: vi.fn() }));
 
@@ -29,6 +30,20 @@ describe('montarHtmlConfirmacao', () => {
     expect(html).toContain('R$');
     expect(html).toContain('não acumulam');
     expect(html).toContain('https://app.example/descadastro/xyz');
+  });
+
+  // O valor cobrado é mensalidade + repasse da taxa. Anunciar só a mensalidade
+  // no e-mail enquanto a fatura vem maior é o caminho mais curto para o cliente
+  // achar que foi cobrado errado.
+  it('mostra o total cobrado e de onde ele vem', () => {
+    const html = montarHtmlConfirmacao(params);
+    const v = calcularPrecoComTaxa(params.plano.preco_centavos);
+    const emReais = (c: number) => (c / 100).toFixed(2).replace('.', ',');
+
+    expect(html).toContain(emReais(v.total_centavos));
+    expect(html).toContain(emReais(v.mensalidade_centavos));
+    expect(html).toContain(emReais(v.taxa_centavos));
+    expect(html).toContain('taxa de serviço');
   });
 
   it('lista os benefícios do plano contratado', () => {
