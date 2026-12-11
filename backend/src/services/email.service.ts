@@ -30,14 +30,38 @@ function formatarDataHora(d: Date): string {
   });
 }
 
-// Resolve o destinatário final: em dev, o override redireciona tudo (§10).
+// Resolve o destinatário final (§10). Se EMAIL_DEV_OVERRIDE estiver definida,
+// TODO e-mail vai para ela — inclusive com NODE_ENV=production.
+//
+// O vínculo com o ambiente foi removido de propósito: a Fase 2 roda hospedada
+// no Railway com NODE_ENV=production, porque `pino-pretty` é devDependency e o
+// logger o carregaria em `development`, derrubando o arranque. Amarrar o
+// redirecionamento ao ambiente obrigaria a escolher entre log que sobe e
+// e-mail que não escapa.
+//
+// A proteção contra acidente deixa de ser o ambiente e passa a ser a variável:
+// ela só existe se alguém a definir, e o arranque registra um aviso alto
+// enquanto ela estiver ativa (ver avisoRedirecionamento, usado em server.ts).
+// `nodeEnv` fica na assinatura porque os testes e a chamada o documentam.
 export function destinatarioFinal(
   emailCliente: string,
   override: string | undefined,
-  nodeEnv: string,
+  _nodeEnv: string,
 ): string {
-  if (override && nodeEnv !== 'production') return override;
+  if (override) return override;
   return emailCliente;
+}
+
+// Aviso de arranque: produção com redirecionamento ligado é quase sempre
+// engano, e é um engano silencioso — nenhum cliente recebe nada e ninguém
+// descobre até alguém reclamar.
+export function avisoRedirecionamento(
+  override: string | undefined,
+  nodeEnv: string,
+): string | null {
+  if (!override) return null;
+  const alerta = nodeEnv === 'production' ? ' — CONFIRA se é isso mesmo' : '';
+  return `EMAIL_DEV_OVERRIDE ativo: TODO e-mail vai para ${override}${alerta}`;
 }
 
 function montarTo(para: string, nome: string): Array<{ email: string; name?: string }> | null {

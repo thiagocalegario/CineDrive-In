@@ -190,7 +190,12 @@ docs/
 **Fase 1 — Local:** backend em `localhost:3000`, frontend em `localhost:5500`, painel servido pelo backend em `/admin`. Firestore e Storage no projeto real (modo teste), Mercado Pago em sandbox, e-mails para conta própria.
 - Webhooks expostos via `ngrok http 3000`. **A URL muda a cada reinício no plano gratuito** — reconfigurar em `PUBLIC_BASE_URL`, `WEBHOOK_URL` e no painel do Mercado Pago sempre que reiniciar.
 
-**Fase 2 — Railway:** backend em `seu-projeto.railway.app`, frontend ainda local ou estático, Mercado Pago ainda em sandbox.
+**Fase 2 — Railway:** backend em `seu-projeto.railway.app`, frontend ainda local ou estático, Mercado Pago ainda em sandbox. Passo a passo em `docs/DEPLOY.md`.
+- Root Directory do serviço = `backend` (não há `package.json` na raiz).
+- **Gere o domínio antes de preencher as variáveis:** `PUBLIC_BASE_URL` e `WEBHOOK_URL` são obrigatórias e validadas como URL, e o processo encerra no arranque sem elas.
+- **`NODE_ENV=production` é obrigatório**, mesmo em sandbox: em `development` o logger carrega `pino-pretty`, que é devDependency e não existe na imagem.
+- **`EMAIL_DEV_OVERRIDE` vale em produção também.** Com ela definida, todo e-mail vai para esse endereço, e o arranque registra um `warn`. É o que mantém a fase hospedada segura sem precisar de `NODE_ENV=development`. Remover só na Fase 3.
+- **Desative a restrição de IP no Brevo antes do deploy.** O IP do Railway muda entre deploys; com a restrição ligada o backend sobe e nenhum e-mail sai, em silêncio.
 
 **Fase 3 — Produção:** Mercado Pago em produção, frontend integrado ao site no cPanel, backend com domínio customizado, **domínio verificado no Brevo (SPF/DKIM)**.
 

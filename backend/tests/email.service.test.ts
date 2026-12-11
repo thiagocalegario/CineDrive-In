@@ -6,6 +6,7 @@ import {
   enviarConfirmacaoAssinatura,
   montarHtmlConfirmacao,
   destinatarioFinal,
+  avisoRedirecionamento,
   montarHtmlAcesso,
   enviarConfirmacaoAcesso,
 } from '../src/services/email.service.js';
@@ -71,14 +72,21 @@ describe('enviarConfirmacaoAssinatura', () => {
 });
 
 describe('destinatarioFinal', () => {
-  it('usa o override em dev', () => {
-    expect(destinatarioFinal('cliente@x.com', 'eu@teste.com', 'development')).toBe('eu@teste.com');
-  });
-  it('ignora o override em produção', () => {
-    expect(destinatarioFinal('cliente@x.com', 'eu@teste.com', 'production')).toBe('cliente@x.com');
-  });
+  // O redirecionamento vale SEMPRE que a variável estiver definida, não só em
+  // dev. No Railway a Fase 2 roda com NODE_ENV=production (logs estruturados,
+  // sem pino-pretty, que é devDependency) e ainda assim nenhum e-mail pode
+  // escapar para um endereço de terceiro. A proteção contra acidente é a
+  // variável só existir quando alguém a define, mais o aviso no arranque.
+  it.each(['development', 'test', 'production'])(
+    'redireciona para o override em %s',
+    (ambiente) => {
+      expect(destinatarioFinal('cliente@x.com', 'eu@teste.com', ambiente)).toBe('eu@teste.com');
+    },
+  );
+
   it('usa o e-mail do cliente quando não há override', () => {
-    expect(destinatarioFinal('cliente@x.com', undefined, 'development')).toBe('cliente@x.com');
+    expect(destinatarioFinal('cliente@x.com', undefined, 'production')).toBe('cliente@x.com');
+    expect(destinatarioFinal('cliente@x.com', '', 'development')).toBe('cliente@x.com');
   });
 });
 
@@ -122,5 +130,17 @@ describe('enviarConfirmacaoAcesso', () => {
     const arg = send.mock.calls[0]![0];
     expect(arg.to[0].email).toBeTruthy();
     expect(arg.subject).toContain('Cine Drive-In');
+  });
+});
+
+describe('avisoRedirecionamento', () => {
+  it('avisa, e reforça em produção, quando o redirecionamento está ligado', () => {
+    expect(avisoRedirecionamento('eu@teste.com', 'development')).toContain('eu@teste.com');
+    expect(avisoRedirecionamento('eu@teste.com', 'production')).toMatch(/CONFIRA/);
+  });
+
+  it('cala quando não há redirecionamento', () => {
+    expect(avisoRedirecionamento(undefined, 'production')).toBeNull();
+    expect(avisoRedirecionamento('', 'development')).toBeNull();
   });
 });
