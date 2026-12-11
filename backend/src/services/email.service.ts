@@ -2,7 +2,6 @@ import * as brevo from '@getbrevo/brevo';
 import { getBrevo } from '../config/brevo.js';
 import { env } from '../config/env.js';
 import type { Plano } from '../types/models.js';
-import { calcularPrecoComTaxa } from '../config/taxas.js';
 
 function escapeHtml(s: string): string {
   const map: Record<string, string> = {
@@ -81,15 +80,7 @@ export interface ConfirmacaoAssinaturaParams {
 }
 
 export function montarHtmlConfirmacao(p: ConfirmacaoAssinaturaParams): string {
-  // O cliente paga mensalidade + repasse da taxa do MP num lançamento só (a
-  // API não tem campo de taxa). O total é o número que importa para ele; a
-  // quebra existe para ele saber de onde vem a diferença do preço anunciado.
-  const valores = calcularPrecoComTaxa(p.plano.preco_centavos);
-  const preco = formatarPreco(valores.total_centavos);
-  const quebra =
-    valores.taxa_centavos > 0
-      ? `<div style="margin-top:6px;color:#5A6B75;font-size:12px;">${formatarPreco(valores.mensalidade_centavos)} de mensalidade + ${formatarPreco(valores.taxa_centavos)} de taxa de serviço</div>`
-      : '';
+  const preco = formatarPreco(p.plano.preco_centavos);
   const saudacao = p.nome ? `Olá ${escapeHtml(p.nome)},` : 'Olá,';
   const beneficios = p.plano.beneficios.length
     ? `<ul style="margin:10px 0 0;padding-left:18px;color:#5A6B75;font-size:13px;">${p.plano.beneficios
@@ -103,7 +94,6 @@ export function montarHtmlConfirmacao(p: ConfirmacaoAssinaturaParams): string {
       <tr><td style="padding:14px 16px;">
         <strong style="color:#0088C2;font-size:15px;">Plano ${escapeHtml(p.plano.nome)}</strong><br>
         <span style="color:#5A6B75;font-size:13px;">${p.plano.acessos_mes} acesso(s)/mês &middot; ${p.plano.pessoas_por_acesso} pessoa(s) por acesso &middot; ${preco}/mês</span>
-        ${quebra}
         ${beneficios}
       </td></tr>
     </table>

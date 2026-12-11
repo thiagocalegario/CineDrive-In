@@ -5,10 +5,10 @@ import type { PlanoId } from '../src/types/models.js';
 // Planos reais do Clube Cine Drive-In (§3). Os valores anuais anunciados
 // (12/24/36/24 ingressos) são acessos_mes × 12 e servem de conferência.
 const ESPERADO: Record<PlanoId, { acessos: number; pessoas: number; preco: number; desconto: number }> = {
-  member: { acessos: 1, pessoas: 1, preco: 1990, desconto: 0 },
-  fan: { acessos: 2, pessoas: 1, preco: 4490, desconto: 5 },
-  lover: { acessos: 3, pessoas: 1, preco: 6490, desconto: 10 },
-  drive: { acessos: 2, pessoas: 4, preco: 9990, desconto: 5 },
+  member: { acessos: 1, pessoas: 1, preco: 2090, desconto: 0 },
+  fan: { acessos: 2, pessoas: 1, preco: 4790, desconto: 5 },
+  lover: { acessos: 3, pessoas: 1, preco: 6890, desconto: 10 },
+  drive: { acessos: 2, pessoas: 4, preco: 10590, desconto: 5 },
 };
 
 describe('configuração dos planos', () => {
@@ -22,6 +22,15 @@ describe('configuração dos planos', () => {
     expect(plano.pessoas_por_acesso).toBe(e.pessoas);
     expect(plano.preco_centavos).toBe(e.preco);
     expect(plano.desconto_lanchonete_pct).toBe(e.desconto);
+  });
+
+  // `preco_centavos` é o valor FINAL cobrado do assinante — a taxa do Mercado
+  // Pago já está embutida nele (ver §3). Nada pode somar nada por cima: o que
+  // está aqui é o que vai no `transaction_amount` e o que o cliente vê.
+  it('anuncia preços fechados, terminados em ,90', () => {
+    for (const plano of Object.values(PLANOS)) {
+      expect(plano.preco_centavos % 100).toBe(90);
+    }
   });
 
   it('cobre um veículo de até 4 pessoas no DRIVE', () => {

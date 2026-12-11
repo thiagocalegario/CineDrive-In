@@ -39,10 +39,10 @@ Planos definitivos do **Clube Cine Drive-In**, confirmados pela cliente.
 
 | id | Plano | Acessos/mês | Pessoas por acesso | Preço/mês | Lanchonete | Ingressos/ano |
 |---|---|---|---|---|---|---|
-| `member` | Member | 1 | 1 | R$ 19,90 | — | 12 |
-| `fan` | Fan | 2 | 1 | R$ 44,90 | 5% OFF | 24 |
-| `lover` | Lover | 3 | 1 | R$ 64,90 | 10% OFF | 36 |
-| `drive` | Drive | 2 | 4 | R$ 99,90 | 5% OFF | 24 |
+| `member` | Member | 1 | 1 | R$ 20,90 | — | 12 |
+| `fan` | Fan | 2 | 1 | R$ 47,90 | 5% OFF | 24 |
+| `lover` | Lover | 3 | 1 | R$ 68,90 | 10% OFF | 36 |
+| `drive` | Drive | 2 | 4 | R$ 105,90 | 5% OFF | 24 |
 
 Benefícios não-quantitativos por plano (texto do anúncio, exibido na carteirinha e no e-mail), atualizados em 10/12/2026: todos dão pré-venda exclusiva de ingressos de eventos (24h), desconto no ingresso de eventos e maratonas, e carteirinha digital; FAN e LOVER dão benefício no mês do aniversário. O genérico "brindes exclusivos" do LOVER saiu.
 
@@ -59,166 +59,12 @@ Pré-venda e desconto em eventos **não são automatizados** — não há bilhet
 - **Desconto na lanchonete** é um campo estruturado (`desconto_lanchonete_pct`), não texto: precisa aparecer na carteirinha e na tela de acesso autorizado, senão o caixa não tem como conferir.
 - **Acessos não acumulam.** O reset mensal substitui o saldo pelo valor original do plano; saldo não utilizado é perdido. Deve estar explícito na carteirinha e nos e-mails.
 - **Cobrança recorrente** via Mercado Pago Preapproval, não pagamento avulso.
-- **A taxa do Mercado Pago é repassada integralmente ao assinante**, calculada em `config/taxas.ts`.
-  - A taxa é cobrada **do cinema**: o MP desconta o percentual de cada cobrança antes de repassar. O repasse integral faz o assinante pagar o suficiente para o cinema receber a mensalidade cheia.
-  - **A conta é DIVIDIR por `(1 - taxa)`, nunca multiplicar por `(1 + taxa)`** — a taxa incide também sobre o valor aumentado. Somar 4,99% em R$ 19,90 cobra R$ 20,89 e deixa R$ 19,85: R$ 0,05 a menos em todo assinante, todo mês, e proporcional ao preço (R$ 0,24 por cobrança no Drive). Há teste travando os dois lados disso.
-  - **O MP não soma taxa nenhuma automaticamente.** O `auto_recurring` tem só `frequency`, `frequency_type`, `transaction_amount` e `currency_id` — não existe campo de taxa, adesão ou `application_fee` na API de assinaturas. O `transaction_amount` é o único valor cobrado por ciclo, então o repasse vai embutido nele e o sistema guarda as duas parcelas separadas para exibir a quebra.
-  - **`TAXA_MERCADO_PAGO_PCT` depende do contrato da conta** e do prazo de recebimento (≈3,99% em 30 dias, 4,49% em 14, 4,99% na hora). Hoje está em 4,99%, valor de tabela — **confirmar no painel da cliente antes da produção**.
-  - **Alterar a alíquota exige atualizar os quatro planos no MP**, que guardam o valor fechado e não a fórmula. Dá para fazer via `PUT /preapproval_plan/{id}` enviando só o `auto_recurring`, o que preserva `reason`, `back_url` e `status` e **mantém os IDs do `.env`** — não precisa recriar.
-  - O preço anunciado no site deve ser o **total** (o que o cliente paga); a quebra entra como detalhe, como no e-mail de confirmação.
-  - Com o repasse integral, `dashboard-agg` somar `preco_centavos` passa a estar **correto**: é exatamente o líquido que o cinema recebe.
-
----
-
-## 4. Modelo de Dados (Firebase Firestore)
-
-`clientes` é a fonte de verdade para dados pessoais. As demais coleções referenciam por `id_cliente` e não duplicam nome/e-mail.
-
-### `planos` — configuração (pode ser constante em código ou coleção)
-| Campo | Tipo | Observação |
-|---|---|---|
-| `id` | enum | `member` \| `fan` \| `lover` \| `drive` |
-| `nome` | string | |
-| `acessos_mes` | number | |
-| `pessoas_por_acesso` | number | `1`, exceto `drive` = `4` |
-| `preco_centavos` | number | mensal; evita float |
-| `desconto_lanchonete_pct` | number | `0` quando o plano não dá desconto |
-| `beneficios` | string[] | texto do anúncio, para carteirinha e e-mail |
-| `ativo` | boolean | |
-
-### `clientes`
-| Campo | Tipo | Observação |
-|---|---|---|
-| `id` | string | UUID v4 |
-| `email` | string | único, indexado |
-| `nome` | string | |
-| `telefone` | string? | opcional |
-| `assinatura_ativa` | boolean | denormalizado para consulta rápida |
-| `total_acessos_utilizados` | number | acumulado histórico |
-| `data_primeiro_acesso` | timestamp? | |
-| `data_ultimo_acesso` | timestamp? | |
-| `consentimento_email` | boolean | LGPD |
-| `created_at` / `updated_at` | timestamp | |
-
-### `assinaturas`
-| Campo | Tipo | Observação |
-|---|---|---|
-| `id` | string | UUID v4 |
-| `id_cliente` | string | referência |
-| `plano` | enum | `member` \| `fan` \| `lover` \| `drive` |
-| `acessos_disponiveis` | number | saldo atual |
-| `acessos_originais` | number | valor do reset |
-| `pessoas_por_acesso` | number | copiado do plano na contratação, para não alterar assinaturas vigentes quando o plano mudar |
-| `data_inicio` | timestamp | |
-| `data_vencimento` | timestamp | |
-| `data_proximo_reset` | timestamp | usado pelo reset lazy |
-| `status` | enum | `ativa` \| `cancelada` \| `pausada` \| `vencida` \| `pendente` |
-| `motivo_cancelamento` | string? | `estorno` \| `chargeback` \| `cliente` |
-| `preapproval_id` | string | ID da assinatura recorrente no Mercado Pago |
-| `created_at` / `updated_at` | timestamp | |
-
-### `carteirinhas`
-| Campo | Tipo | Observação |
-|---|---|---|
-| `id` | string | UUID v4 |
-| `id_assinatura` | string | referência |
-| `qr_code` | string | **UUID v4, nunca sequencial** |
-| `codigo_numerico` | string | 8 dígitos, fallback quando o QR falha |
-| `pdf_url` | string | URL assinada do Firebase Storage |
-| `numero_carteirinha` | string | identificador visual, ex. `CDI-2026-0042` |
-| `data_geracao` | timestamp | |
-| `ativa` | boolean | |
-
-### `acessos`
-| Campo | Tipo | Observação |
-|---|---|---|
-| `id` | string | UUID v4 |
-| `id_carteirinha` / `id_assinatura` / `id_cliente` | string | referências |
-| `data_hora` | timestamp | indexado |
-| `data` | string | `AAAA-MM-DD` (fuso America/Sao_Paulo) — frequência |
-| `dia_semana` | number | `0`=domingo … `6`=sábado — frequência |
-| `hora` | number | `0`–`23` (fuso America/Sao_Paulo) — frequência |
-| `pessoas` | number | quantas entraram neste acesso; hoje sempre `1` |
-| `acessos_restantes_apos` | number | |
-| `status` | enum | `autorizado` \| `bloqueado` |
-| `motivo_bloqueio` | string? | |
-| `duplicado_hoje` | boolean | segunda entrada no mesmo dia — bloqueia, salvo liberação do operador |
-| `duplicado_liberado_por` | string? | e-mail de quem liberou a segunda entrada, quando houve |
-| `operador` | string | e-mail de quem validou, para auditoria |
-| `manual` | boolean | registrado sem leitura de QR |
-| `created_at` | timestamp | |
-
-> `data`/`dia_semana`/`hora` são derivados de `data_hora` (denormalizados) para análise de **frequência de uso** por dia/hora sem recalcular o timestamp. No `cliente`, `total_acessos_utilizados`, `data_primeiro_acesso` e `data_ultimo_acesso` complementam o resumo de frequência.
-
-### `webhooks_recebidos`
-O Mercado Pago **reenvia notificações**. Sem idempotência, um reenvio gera assinatura e carteirinha duplicadas.
-
-| Campo | Tipo | Observação |
-|---|---|---|
-| `id` | string | ID do evento no Mercado Pago (chave de idempotência) |
-| `tipo` | string | tipo da notificação |
-| `payload` | map | corpo bruto recebido |
-| `processado_em` | timestamp | |
-| `resultado` | enum | `sucesso` \| `erro` \| `ignorado` |
-| `erro` | string? | |
-
-Antes de processar qualquer webhook: verificar se o `id` já existe. Se existir, responder 200 e encerrar.
-
----
-
-## 5. Fluxos Principais
-
-### 5.1 Assinatura
-1. Cliente escolhe o plano na página do site.
-2. Frontend chama `POST /api/assinaturas/checkout` com plano e e-mail.
-3. Backend cria um **preapproval** no Mercado Pago e devolve a URL de checkout.
-4. Cliente conclui o pagamento (sandbox durante os testes).
-5. Mercado Pago envia webhook para `POST /api/webhooks/mercadopago`.
-6. Backend valida a assinatura do webhook (header `x-signature`) e checa idempotência.
-7. Cria/atualiza `clientes` e `assinaturas`, copiando `pessoas_por_acesso` do plano.
-8. Gera a carteirinha em PDF com QR Code, envia ao Firebase Storage e grava em `carteirinhas`.
-9. Envia e-mail de confirmação com o PDF anexado.
-
-### 5.2 Acesso no cinema
-1. Cliente apresenta a carteirinha (tela ou impressa).
-2. Operador escaneia pela câmera ou digita o código numérico.
-3. Painel chama `POST /api/acessos/validar`.
-4. Backend, **em uma transação do Firestore**, verifica nesta ordem:
-   - carteirinha existe e está ativa;
-   - assinatura com status `ativa` ou `cancelada` (cancelar interrompe a renovação, não o mês pago), sem estorno, e dentro da validade;
-   - se `data_proximo_reset` já passou → executa o reset antes de validar (ver 5.3);
-   - `acessos_disponiveis > 0`;
-   - se já houve acesso hoje com a mesma carteirinha → **bloqueia** (uma entrada por dia).
-5. **Uma entrada por dia por carteirinha.** A segunda tentativa é bloqueada, mas o painel oferece "Liberar assim mesmo" para a reentrada legítima (o cliente saiu e voltou) ou o escaneamento duplicado. A liberação debita normalmente e grava `duplicado_liberado_por` com o operador, deixando a exceção auditável. Só acesso autorizado grava `data_ultimo_acesso`, então uma tentativa recusada mais cedo não impede a entrada de verdade depois.
-6. Se autorizado: debita **1 acesso** e grava em `acessos` com `pessoas` = o valor informado pelo operador, limitado a `1..pessoas_por_acesso` da assinatura; sem informação, assume o teto.
-7. Retorna o resultado ao painel com quantas pessoas o acesso cobre, o nome do plano e o **desconto da lanchonete**. E-mail de confirmação é enviado de forma assíncrona — falha de e-mail nunca bloqueia a entrada.
-
-> A transação é obrigatória. Sem ela, dois escaneamentos simultâneos debitam apenas um acesso.
-
-### 5.3 Reset mensal — modelo lazy
-**Não usar `node-cron` como mecanismo principal.** O Railway reinicia containers a cada deploy e pode hibernar instâncias, então um cron in-process pode não disparar no dia 1º.
-
-O reset é verificado sob demanda: sempre que uma assinatura é lida (validação de acesso, consulta de saldo, geração de carteirinha), se `data_proximo_reset <= agora`, o saldo é reposto e `data_proximo_reset` avança um mês. Idempotente, dentro da mesma transação.
-
-Complemento opcional, só para disparar os e-mails de reset e vencimento: **Railway Cron Job** (serviço nativo, não cron em processo).
-
-### 5.4 Ciclo de vida da assinatura
-O Mercado Pago é a fonte da verdade sobre até quando o cliente está pago. A cada evento o backend busca o preapproval e grava `status` e `data_vencimento` (vinda do `next_payment_date`). Estados: `authorized`→`ativa`, `cancelled`→`cancelada`, `paused`→`pausada`, `pending`→`pendente`; desconhecido vira `pendente`, que bloqueia.
-
-Cancelamento mantém o acesso até o fim do período pago. Inadimplência bloqueia quando o MP pausa a assinatura. Estorno e chargeback encerram o acesso na hora, com o motivo gravado. Detalhes em `docs/superpowers/specs/2026-09-15-ciclo-de-vida-assinatura-design.md`.
-
----
-
-## 6. Funcionalidades
-
-### Página de Planos (frontend)
-Quatro cards, badge "Mais Popular" no plano Lover, preço com sufixo "/mês", comparação visual de benefícios, hover states, layout mobile-first e responsivo. Exibir quantas pessoas cada acesso cobre — o DRIVE é por veículo (até 4 pessoas), não por pessoa.
-
-### Carteirinha Digital (PDF)
-Formato **1080×1920 (9:16, tela de celular)**, uma arte por plano, entregue pelo design e versionada em `backend/assets/carteirinha/<plano>.jpg`.
-
-**A carteirinha é composta SOBRE a arte, não desenhada do zero.** Todo o conteúdo fixo — cabeçalho, logo, ilustração, nome do plano, rótulos dos campos, selo do desconto, lista de benefícios e instruções de rodapé — já vem impresso no fundo, na tipografia original do design. O gerador desenha apenas os **sete valores variáveis** (nome, `Plano X | CDI-0000`, código numérico, acessos/mês, pessoas/acesso, próximo reset, validade) e o **QR Code**, em coordenadas extraídas do arquivo do Illustrator.
-
+- **A taxa do Mercado Pago está embutida no preço, e não é mencionada ao cliente.** O site e o e-mail mostram um valor só.
+  - A taxa é cobrada **do cinema**: o MP desconta ~4,99% de cada cobrança antes de repassar. Os preços anunciados eram 19,90 / 44,90 / 64,90 / 99,90 e foram elevados ao `,90` seguinte para absorvê-la. Líquido resultante: R$ 19,86 / 45,51 / 65,46 / 100,62 — o Member fica 4 centavos abaixo do antigo, os outros três acima.
+  - **O MP não soma taxa nenhuma automaticamente.** O `auto_recurring` tem só `frequency`, `frequency_type`, `transaction_amount` e `currency_id` — não existe campo de taxa, adesão ou `application_fee` na API de assinaturas. O `transaction_amount` é o único valor cobrado por ciclo, e é exatamente o `preco_centavos` do plano.
+  - **Exibir "R$ 19,90 + taxa" foi descartado.** É juridicamente viável (o STJ reconhece a taxa de conveniência), mas exige o preço total com destaque já na publicidade inicial — e o cinema é o próprio vendedor repassando o custo da maquininha, não um intermediário prestando serviço distinto, o que é terreno mais exposto. Preço único evita a discussão e não muda o que o cliente paga.
+  - **Mudar a alíquota do MP exige refazer a conta à mão** e atualizar os quatro planos lá, que guardam o valor fechado e não a fórmula. Dá para fazer via `PUT /preapproval_plan/{id}` enviando só o `auto_recurring`: preserva `reason`, `back_url` e `status`, e **mantém os IDs do `.env`**.
+  - `dashboard-agg` soma `preco_centavos`, então a receita exibida é **bruta** — o cinema recebe ~95% dela.
 - As artes saem do `.ai` do design com os marcadores de posição (`Assinante`, `Plano | CDI-`) removidos — senão ficariam por baixo do texto gerado.
 - **Fontes:** o design usa Proxima Nova (comercial, só embutida como subconjunto no `.ai`, sem acentos) e Arial. Como Arial e a Helvetica do PDFKit são metricamente compatíveis, os valores saem fiéis sem nenhum arquivo de fonte. O nome do titular, que no design é Proxima Nova, cai para Helvetica-Bold.
 - **A arte do `member` tem o bloco de texto 13,8 pt à esquerda** das outras três, e o `member` é o único de fundo claro (nome em preto, dados em `#575756`; os outros em branco). Ambos estão no gerador como constantes.
@@ -413,7 +259,7 @@ SENTRY_DSN, LOG_LEVEL
 
 1. ~~Quantas pessoas por acesso em cada plano~~ — **resolvido:** `1` em member/fan/lover, `4` no drive (por veículo).
 2. ~~Preapproval habilitado na conta do Mercado Pago~~ — **resolvido:** checkout funcionando no fluxo por plano.
-3. ~~Preços finais~~ — **resolvido:** R$ 19,90 / 44,90 / 64,90 / 99,90.
+3. ~~Preços finais~~ — **resolvido:** R$ 20,90 / 47,90 / 68,90 / 105,90, com a taxa do Mercado Pago já embutida (§3).
 4. ~~Cancelamento: o cliente perde o acesso na hora ou ao fim do período pago?~~ — **resolvido:** mantém o acesso até o fim do período pago; estorno e chargeback encerram na hora.
 5. **Carteirinha compartilhável?** Se o QR pode ser repassado, considerar exigir conferência de nome na entrada.
 6. **Benefício de aniversário (FAN e LOVER):** qual é o benefício, e como capturar a data de nascimento — o Mercado Pago não devolve esse dado e `clientes` ainda não tem o campo. Hoje o benefício só aparece listado na carteirinha e no e-mail, sem automação.

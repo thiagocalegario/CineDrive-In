@@ -4,6 +4,7 @@ import {
   resumirAcessos,
   montarListaCarteirinhas,
 } from '../src/services/dashboard-agg.js';
+import { PLANOS } from '../src/config/planos.js';
 
 describe('resumirAssinaturas', () => {
   const assinaturas = [
@@ -17,7 +18,12 @@ describe('resumirAssinaturas', () => {
     const r = resumirAssinaturas(assinaturas);
     expect(r.assinantes_ativos).toBe(3);
     expect(r.por_plano).toEqual({ member: 2, fan: 1, lover: 0, drive: 0 });
-    expect(r.receita_mensal_centavos).toBe(2 * 1990 + 4490); // 2 member + 1 fan
+    // Derivado do PLANOS, não do número fechado: a receita acompanha o preço
+    // vigente, e travar o valor aqui quebra o teste a cada reajuste sem haver
+    // defeito. O que importa é que soma o plano certo de cada assinante ativo.
+    expect(r.receita_mensal_centavos).toBe(
+      2 * PLANOS.member.preco_centavos + PLANOS.fan.preco_centavos,
+    );
     expect(r.carteirinhas_saldo_baixo).toBe(2); // duas ativas com <= 1
   });
 });

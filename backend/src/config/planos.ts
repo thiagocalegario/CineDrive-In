@@ -15,6 +15,18 @@ const CARTEIRINHA = 'Carteirinha digital';
 // Planos do Clube Cine Drive-In (§3). Mantidos como constante em código
 // (o §4 permite constante OU coleção).
 //
+// `preco_centavos` é o valor FINAL cobrado do assinante, e a taxa do Mercado
+// Pago já está embutida nele: os preços anunciados eram 19,90 / 44,90 / 64,90
+// / 99,90, e foram elevados ao ,90 seguinte para cobrir os ~4,99% que o MP
+// desconta de cada cobrança. O cliente vê um preço só, sem menção a taxa.
+//   cobrado   ->  líquido do cinema
+//   20,90         19,86     (o único ligeiramente abaixo do antigo 19,90)
+//   47,90         45,51
+//   68,90         65,46
+//  105,90        100,62
+// Mudar a alíquota do MP exige refazer essa conta à mão e atualizar os quatro
+// planos lá — eles guardam o valor fechado, não a fórmula.
+//
 // IMPORTANTE (§3): `pessoas_por_acesso` varia por plano — o DRIVE é vendido por
 // veículo e cobre até 4 pessoas. Toda validação de acesso deve LER este campo,
 // nunca assumir `1`. O total anual anunciado é `acessos_mes × 12`.
@@ -24,7 +36,7 @@ export const PLANOS: Record<PlanoId, Plano> = {
     nome: 'Member',
     acessos_mes: 1,
     pessoas_por_acesso: 1,
-    preco_centavos: 1990,
+    preco_centavos: 2090,
     desconto_lanchonete_pct: 0,
     beneficios: [
       '1 ingresso por mês (12 ingressos/ano)',
@@ -39,7 +51,7 @@ export const PLANOS: Record<PlanoId, Plano> = {
     nome: 'Fan',
     acessos_mes: 2,
     pessoas_por_acesso: 1,
-    preco_centavos: 4490,
+    preco_centavos: 4790,
     desconto_lanchonete_pct: 5,
     beneficios: [
       '2 ingressos por mês (24 ingressos/ano)',
@@ -56,7 +68,7 @@ export const PLANOS: Record<PlanoId, Plano> = {
     nome: 'Lover',
     acessos_mes: 3,
     pessoas_por_acesso: 1,
-    preco_centavos: 6490,
+    preco_centavos: 6890,
     desconto_lanchonete_pct: 10,
     beneficios: [
       '3 ingressos por mês (36 ingressos/ano)',
@@ -73,7 +85,7 @@ export const PLANOS: Record<PlanoId, Plano> = {
     nome: 'Drive',
     acessos_mes: 2,
     pessoas_por_acesso: 4,
-    preco_centavos: 9990,
+    preco_centavos: 10590,
     desconto_lanchonete_pct: 5,
     beneficios: [
       '2 entradas por mês para um veículo com até 4 pessoas (24 entradas/ano)',
